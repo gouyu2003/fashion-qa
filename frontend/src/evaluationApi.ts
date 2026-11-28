@@ -1,4 +1,5 @@
 import type { EmbeddingUsage, RetrievalMode, StoredRunRecord } from './types'
+import { apiFetch } from './sessionApi'
 
 export interface QuestionBank {
   bank_id: string; version: number; name: string; description: string; count: number
@@ -72,7 +73,7 @@ export interface EvaluationArchive {
 }
 
 export async function evaluationRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch(`/api/v1/evaluations${path}`, { method,
+  const response = await apiFetch(`/api/v1/evaluations${path}`, { method,
     ...(body instanceof FormData ? { body } : body === undefined ? {} : {
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),

@@ -54,7 +54,11 @@ def main():
     report = {"model": args.model, "browser_tested": False, "runs": []}
     def persist():
         args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    with TestClient(app) as client:
+    from scripts.http_session import login_client
+
+    os.environ['MAQA_AUTH_MODE'] = 'local-demo'
+    with TestClient(app, base_url='http://127.0.0.1:8100', client=('127.0.0.1', 50000)) as client:
+        login_client(client, 'admin', 'admin123')
         def request(method, path, **kw):
             response = client.request(method, "/api/v1" + path, **kw)
             response.raise_for_status()

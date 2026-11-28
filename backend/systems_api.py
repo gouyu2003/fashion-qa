@@ -1,5 +1,7 @@
 """Local workspace system management, deliberately without config JSON editing."""
 from fastapi import APIRouter, Query, Request
+from backend.auth_api import is_admin
+from backend.member_views import source_summaries
 from pydantic import BaseModel, ConfigDict, Field
 from src.knowledge.embedding import RetrievalMode
 from src.runtime.instances import AgentInstance, ExecutionMode, templates
@@ -33,7 +35,19 @@ class PublishRequest(BaseModel):
 
 @router.get('')
 def list_systems(request: Request):
-    return {'items': request.app.state.system_store.list()}
+    systems = request.app.state.system_store.list()
+    if is_admin(request):
+        return {'items': systems}
+    published = []
+    for system in systems:
+        versions = [
+            {'version': doc['version'], 'name': doc['name'], 'sources': source_summaries(doc['snapshot'])}
+            for doc in system['versions']
+            if doc['snapshot'].get('workflow_spec') and not doc['snapshot'].get('configuration_errors')
+        ]
+        if versions:
+            published.append({'system_id': system['system_id'], 'name': versions[0]['name'], 'versions': versions})
+    return {'items': published}
 
 
 @router.post('', status_code=201)

@@ -1,6 +1,21 @@
 import type { RunResult, SavedSystemSnapshot, StoredRunStatus } from './types'
+import { accountStorageKey, apiFetch } from './sessionApi'
 
 export interface ChatSelection { system_id: string; system_version?: string; draft_revision?: number }
+export interface SourceSummary { name: string; version?: number }
+export interface PublishedSystem {
+  system_id: string
+  name: string
+  versions: { version: string; name: string; sources: SourceSummary[] }[]
+}
+export interface MemberRunSummary {
+  run_id: string
+  question: string
+  status: StoredRunStatus
+  duration_ms: number | null
+  system_ref: { name?: string; system_version?: string }
+  result: Partial<RunResult>
+}
 export interface Conversation {
   conversation_id: string
   title: string
@@ -10,6 +25,7 @@ export interface Conversation {
   active_run_id: string | null
   system_ref: { system_id: string; name: string; kind: string; system_version?: string; draft_revision?: number }
   config_snapshot?: SavedSystemSnapshot
+  sources?: SourceSummary[]
   chat_policy_version?: string
 }
 export interface ChatContext {
@@ -45,7 +61,7 @@ export class ChatApiError extends Error {
 }
 const base = '/api/v1/conversations'
 async function json<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`${base}${path}`, { method, signal,
+  const response = await apiFetch(`${base}${path}`, { method, signal,
     ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) })
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
@@ -61,7 +77,20 @@ export const createConversation = (selection: ChatSelection, requestId: string) 
 export const renameConversation = (id: string, title: string) => json<Conversation>(path(id), 'PATCH', { title })
 export const deleteConversation = (id: string) => json<void>(path(id), 'DELETE')
 export const sendChatMessage = (id: string, question: string, requestId: string) => json<{ run_id: string; conversation_id: string }>(`${path(id)}/messages`, 'POST', { question, client_request_id: requestId })
-const pendingKey = (id?: string) => `maqa.chat.pending.${id || 'new'}`
+export const pendingChatPrefix = () => accountStorageKey('chat.pending.')
+const pendingKey = (id?: string) => pendingChatPrefix() + (id || 'new')
+
+export async function getPublishedSystems(signal?: AbortSignal): Promise<{ items: PublishedSystem[] }> {
+  const response = await apiFetch('/api/v1/systems', { signal })
+  if (!response.ok) throw new Error('无法读取已发布系统。')
+  return response.json()
+}
+
+export async function getMemberRunSummary(id: string, signal?: AbortSignal): Promise<MemberRunSummary> {
+  const response = await apiFetch(`/api/v1/runs/${encodeURIComponent(id)}`, { signal })
+  if (!response.ok) throw new Error('无法访问这条运行记录。')
+  return response.json()
+}
 export function readPendingChat(id?: string): PendingChat | undefined {
   try {
     const value = JSON.parse(localStorage.getItem(pendingKey(id)) || 'null')

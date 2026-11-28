@@ -1,10 +1,20 @@
 """Persistent conversations; execution delegates to the existing Run service."""
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import Field, model_validator
 
 from src.runtime.specs import StrictSpec
+from backend.auth_api import current_user, is_admin
+from backend.member_views import activity_view, conversation_view, message_view, pick
 
 router = APIRouter(prefix='/api/v1/conversations', tags=['conversations'])
+
+
+def chat_store(request):
+    return request.app.state.chat.for_owner(current_user(request)['id'])
+
+
+def present(request, document):
+    return document if is_admin(request) else conversation_view(document)
 
 
 class CreateConversation(StrictSpec):
@@ -45,36 +55,43 @@ class RenameConversation(StrictSpec):
 
 @router.post('', status_code=201)
 def create(body: CreateConversation, request: Request):
-    return request.app.state.chat.create(body.model_dump(exclude={'client_request_id'}), body.client_request_id)
+    if not is_admin(request) and body.draft_revision is not None:
+        raise HTTPException(403, '企划成员只能使用已发布系统。')
+    return present(request, chat_store(request).create(body.model_dump(exclude={'client_request_id'}), body.client_request_id))
 
 
 @router.get('')
 def conversations(request: Request):
-    return {'items': request.app.state.chat.list()}
+    return {'items': [present(request, document) for document in chat_store(request).list()]}
 
 
 @router.get('/{conversation_id}')
 def conversation(conversation_id: str, request: Request):
-    return request.app.state.chat.get(conversation_id)
+    return present(request, chat_store(request).get(conversation_id))
 
 
 @router.patch('/{conversation_id}')
 def rename(conversation_id: str, body: RenameConversation, request: Request):
-    return request.app.state.chat.rename(conversation_id, body.title)
+    return present(request, chat_store(request).rename(conversation_id, body.title))
 
 
 @router.delete('/{conversation_id}', status_code=204)
 def delete(conversation_id: str, request: Request):
-    request.app.state.chat.delete(conversation_id)
+    chat_store(request).delete(conversation_id)
     return Response(status_code=204)
 
 
 @router.get('/{conversation_id}/messages')
 def messages(conversation_id: str, request: Request):
-    request.app.state.chat.get(conversation_id)
-    return {'items': request.app.state.chat.messages(conversation_id)}
+    store = chat_store(request)
+    store.get(conversation_id)
+    items = store.messages(conversation_id)
+    return {'items': items if is_admin(request) else [message_view(item) for item in items]}
 
 
 @router.post('/{conversation_id}/messages', status_code=202)
 def send(conversation_id: str, body: SendMessage, request: Request):
-    return request.app.state.chat.send(conversation_id, body.question, body.client_request_id)
+    admin = is_admin(request)
+    submitted = chat_store(request).send(conversation_id, body.question, body.client_request_id, published_only=not admin)
+    return submitted if admin else {**activity_view(submitted),
+        **pick(submitted, 'conversation_id', 'user_message_id', 'assistant_message_id')}

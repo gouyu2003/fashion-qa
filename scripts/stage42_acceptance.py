@@ -10,9 +10,15 @@ from copy import deepcopy
 from datetime import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import httpx
+
+if __package__:
+    from .http_session import login_client
+else:
+    from http_session import login_client
 
 
 def main():
@@ -28,6 +34,7 @@ def main():
     def persist():
         args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     with httpx.Client(base_url=args.base_url, timeout=300) as client:
+        login_client(client, os.getenv('MAQA_HTTP_USERNAME', 'admin'), os.getenv('MAQA_HTTP_PASSWORD', 'admin123'))
         def request(method, path, **kw):
             response = client.request(method, path, **kw)
             response.raise_for_status()

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
+from fixture_http import AdminClient as TestClient
 
 from backend.app import app, build_api_run_context
 from backend.app import system_info

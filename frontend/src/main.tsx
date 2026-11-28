@@ -4,7 +4,7 @@ import { BrowserRouter } from 'react-router'
 import { ConfigProvider } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import 'antd/dist/reset.css'
-import App from './App'
+import SessionGate from './SessionGate'
 import './styles.css'
 
 const palette = {
@@ -84,7 +84,7 @@ createRoot(document.getElementById('root')!).render(
       }}
     >
       <BrowserRouter>
-        <App />
+        <SessionGate />
       </BrowserRouter>
     </ConfigProvider>
   </StrictMode>,

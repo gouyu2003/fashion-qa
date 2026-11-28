@@ -4,9 +4,10 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
+from fixture_http import AdminClient as TestClient
 
 from backend.app import app
+from backend.auth_store import AuthSettings, AuthStore
 from src.llm_usage import LLMUsageCollector
 from src.runtime.chat_context import bounded_history, context_config, resolve_context
 from src.runtime.chat_store import ChatStore
@@ -46,7 +47,8 @@ def chat(tmp_path, monkeypatch):
     systems = SystemStore()
     system = systems.create({'name': '图书馆', 'description': '', 'workflow_id': 'multi_hop_qa_v0',
                              'source_id': 'hotpotqa_fixture', 'source_version': None})
-    store = ChatStore(repository, manager, systems)
+    owner = AuthStore(repository, AuthSettings(False, frozenset())).initialize()
+    store = ChatStore(repository, manager, systems, owner)
     store.initialize()
     return SimpleNamespace(store=store, repository=repository, service=service, manager=manager,
                            systems=systems, system=system, questions=questions)
@@ -74,7 +76,7 @@ def test_create_freeze_idempotence_restart_and_delete_preserves_run(chat):
         chat.store.delete(key)
     finish(chat, submitted)
     assert chat.questions == ['研究生能借多少本书？']
-    restarted = ChatStore(SQLiteRunRepository(chat.repository.db_path), chat.manager, chat.systems)
+    restarted = ChatStore(SQLiteRunRepository(chat.repository.db_path), chat.manager, chat.systems, chat.store.owner_user_id)
     assert restarted.get(key)['config_snapshot'] == snapshot
     assert [m['status'] for m in restarted.messages(key)] == ['completed', 'completed']
     assert restarted.messages(key)[1]['content'] == '研究生可借 30 册。'

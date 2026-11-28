@@ -5,10 +5,10 @@ import type { SearchResults } from './api'
 import { EmbeddingIndexControl, RetrievalMode } from './RetrievalMode'
 import type { RetrievalMode as Mode } from './types'
 
-export default function KnowledgeSearch({ sourceId, version }: { sourceId: string; version: number }) {
+export default function KnowledgeSearch({ sourceId, version, readOnly = false }: { sourceId: string; version: number; readOnly?: boolean }) {
   const [query, setQuery] = useState('')
   const [topK, setTopK] = useState(5)
-  const [mode, setMode] = useState<Mode>('hybrid')
+  const [mode, setMode] = useState<Mode>(readOnly ? 'bm25' : 'hybrid')
   const [result, setResult] = useState<SearchResults>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -27,7 +27,7 @@ export default function KnowledgeSearch({ sourceId, version }: { sourceId: strin
     <h3>检索试查</h3>
     <p className="diagnostic-note">检索当前材料版本。向量模式会将检索问题发送至百炼。</p>
     <RetrievalMode value={mode} disabled={busy} onChange={value => { setMode(value); setResult(undefined); setError('') }} />
-    {mode !== 'bm25' && <EmbeddingIndexControl sourceId={sourceId} version={version} />}
+    {!readOnly && mode !== 'bm25' && <EmbeddingIndexControl sourceId={sourceId} version={version} />}
     <form onSubmit={event => { event.preventDefault(); if (query.trim() && !busy) void search() }}>
       <Input aria-label="检索问题" placeholder="输入中文、英文或混合问题" maxLength={2000} value={query} onChange={event => setQuery(event.target.value)} />
       <Select aria-label="返回片段数" value={topK} onChange={setTopK} options={[3, 5, 10, 20].map(value => ({ value, label: `前 ${value} 条` }))} />

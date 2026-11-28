@@ -4,7 +4,7 @@ import json
 import re
 
 import pytest
-from fastapi.testclient import TestClient
+from fixture_http import AdminClient as TestClient
 from langchain_core.messages import AIMessage
 
 from backend.app import app

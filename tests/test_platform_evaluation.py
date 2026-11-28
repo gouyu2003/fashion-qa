@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from fastapi.testclient import TestClient
+from fixture_http import AdminClient as TestClient
 import pytest
 
 from backend.app import app

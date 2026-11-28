@@ -1,6 +1,8 @@
 """Conversation persistence in the runtime SQLite store; Runs own execution state."""
+from contextlib import closing
 from copy import deepcopy
 import json
+import sqlite3
 from uuid import uuid4
 
 from src.observability import utcnow
@@ -29,18 +31,42 @@ def sync_chat_message(db, record):
 
 
 class ChatStore:
-    def __init__(self, repository, interactive, systems):
+    def __init__(self, repository, interactive, systems, owner_user_id):
         self.repository, self.interactive, self.systems = repository, interactive, systems
+        self.owner_user_id = owner_user_id
+
+    def for_owner(self, owner_user_id):
+        return ChatStore(self.repository, self.interactive, self.systems, owner_user_id)
 
     def initialize(self):
+        schema = """(
+            conversation_id TEXT PRIMARY KEY, request_key TEXT NOT NULL,
+            request_hash TEXT NOT NULL, title TEXT NOT NULL,
+            snapshot_json TEXT NOT NULL, context_config_json TEXT NOT NULL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            owner_user_id TEXT NOT NULL REFERENCES users(id),
+            UNIQUE(owner_user_id, request_key))"""
         with self.repository._connection() as db:
-            db.executescript('''
-                CREATE TABLE IF NOT EXISTS conversations (
-                    conversation_id TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL,
-                    request_hash TEXT NOT NULL, title TEXT NOT NULL,
-                    snapshot_json TEXT NOT NULL, context_config_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS messages (
+            columns = {column['name'] for column in db.execute('PRAGMA table_info(conversations)')}
+            if columns and 'owner_user_id' not in columns:
+                backup = self.repository.db_path.with_name(self.repository.db_path.name + '.pre-auth-backup')
+                with closing(sqlite3.connect(backup)) as copy:
+                    db.backup(copy)
+            # SQLite's table rebuild preserves the existing messages and foreign keys.
+            db.execute('PRAGMA foreign_keys=OFF')
+            try:
+                db.execute('BEGIN IMMEDIATE')
+                columns = {column['name'] for column in db.execute('PRAGMA table_info(conversations)')}
+                if columns and 'owner_user_id' not in columns:
+                    db.execute(f'CREATE TABLE conversations_with_owner {schema}')
+                    db.execute('''INSERT INTO conversations_with_owner
+                        SELECT conversation_id, request_key, request_hash, title, snapshot_json,
+                               context_config_json, created_at, updated_at, ? FROM conversations''', (self.owner_user_id,))
+                    db.execute('DROP TABLE conversations')
+                    db.execute('ALTER TABLE conversations_with_owner RENAME TO conversations')
+                else:
+                    db.execute(f'CREATE TABLE IF NOT EXISTS conversations {schema}')
+                db.execute('''CREATE TABLE IF NOT EXISTS messages (
                     message_id TEXT PRIMARY KEY,
                     conversation_id TEXT NOT NULL REFERENCES conversations(conversation_id) ON DELETE CASCADE,
                     role TEXT NOT NULL CHECK(role IN ('user','assistant')), content TEXT NOT NULL,
@@ -48,16 +74,31 @@ class ChatStore:
                     request_key TEXT NOT NULL, run_id TEXT NOT NULL REFERENCES runs(run_id),
                     status TEXT NOT NULL, context_json TEXT NOT NULL DEFAULT '{}',
                     result_json TEXT NOT NULL DEFAULT '{}', error TEXT, created_at TEXT NOT NULL, finished_at TEXT,
-                    UNIQUE(conversation_id,sequence), UNIQUE(conversation_id,request_key,role));
-                CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_messages_run ON messages(run_id);
-            ''')
+                    UNIQUE(conversation_id,sequence), UNIQUE(conversation_id,request_key,role))''')
+                db.execute('CREATE INDEX IF NOT EXISTS idx_conversations_owner_updated ON conversations(owner_user_id, updated_at DESC)')
+                db.execute('CREATE INDEX IF NOT EXISTS idx_messages_run ON messages(run_id)')
+                if db.execute('PRAGMA foreign_key_check(messages)').fetchone() or db.execute(
+                    'PRAGMA foreign_key_check(conversations)'
+                ).fetchone():
+                    raise RuntimeError('会话迁移的外键核对失败。')
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+            finally:
+                db.execute('PRAGMA foreign_keys=ON')
 
     def _row(self, db, conversation_id):
-        row = db.execute('SELECT * FROM conversations WHERE conversation_id=?', (conversation_id,)).fetchone()
+        row = db.execute('SELECT * FROM conversations WHERE conversation_id=? AND owner_user_id=?',
+                         (conversation_id, self.owner_user_id)).fetchone()
         if row is None:
             raise ExecutionFailure('会话不存在或已删除。', 404)
         return row
+
+    def owns_run(self, run_id):
+        with self.repository._connection() as db:
+            return db.execute("""SELECT 1 FROM messages m JOIN conversations c USING(conversation_id)
+                WHERE m.run_id=? AND m.role='assistant' AND c.owner_user_id=?""", (run_id, self.owner_user_id)).fetchone() is not None
 
     def _document(self, db, row, full=True):
         active = db.execute("SELECT run_id FROM messages WHERE conversation_id=? AND role='assistant' AND status='running'",
@@ -77,7 +118,8 @@ class ChatStore:
         digest = request_fingerprint(selection)
         with self.repository._connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT * FROM conversations WHERE request_key=?', (request_key,)).fetchone()
+            row = db.execute('SELECT * FROM conversations WHERE owner_user_id=? AND request_key=?',
+                             (self.owner_user_id, request_key)).fetchone()
             if row:
                 if row['request_hash'] != digest:
                     raise ExecutionFailure('同一创建编号对应的系统选择已改变。')
@@ -86,15 +128,17 @@ class ChatStore:
             pin_snapshot_generation_models(snapshot)
             config = context_config(snapshot)
             key, now = uuid4().hex, utcnow()
-            db.execute('INSERT INTO conversations VALUES (?,?,?,?,?,?,?,?)',
+            db.execute('''INSERT INTO conversations (conversation_id,request_key,request_hash,title,snapshot_json,
+                       context_config_json,created_at,updated_at,owner_user_id) VALUES (?,?,?,?,?,?,?,?,?)''',
                        (key, request_key, digest, '新聊天', json.dumps(snapshot, ensure_ascii=False),
-                        json.dumps(config, ensure_ascii=False), now, now))
+                        json.dumps(config, ensure_ascii=False), now, now, self.owner_user_id))
             return self._document(db, self._row(db, key))
 
     def list(self):
         self.interactive.reconcile_all()
         with self.repository._connection() as db:
-            return [self._document(db, row, False) for row in db.execute('SELECT * FROM conversations ORDER BY updated_at DESC')]
+            return [self._document(db, row, False) for row in db.execute(
+                'SELECT * FROM conversations WHERE owner_user_id=? ORDER BY updated_at DESC', (self.owner_user_id,))]
 
     def get(self, key):
         self.interactive.reconcile_all()
@@ -111,6 +155,7 @@ class ChatStore:
 
     def rename(self, key, title):
         with self.repository._connection() as db:
+            db.execute('BEGIN IMMEDIATE')
             self._row(db, key)
             db.execute('UPDATE conversations SET title=?,updated_at=? WHERE conversation_id=?', (title, utcnow(), key))
             return self._document(db, self._row(db, key))
@@ -124,8 +169,10 @@ class ChatStore:
                 raise ExecutionFailure('请先停止当前会话的运行，再删除会话。')
             db.execute('DELETE FROM conversations WHERE conversation_id=?', (key,))
 
-    def send(self, key, question, request_key):
+    def send(self, key, question, request_key, *, published_only=False):
         conversation = self.get(key)
+        if published_only and conversation['system_ref'].get('kind') != 'published':
+            raise ExecutionFailure('企划成员只能使用已发布系统。', 403)
         snapshot = deepcopy(conversation['config_snapshot'])
         pin_snapshot_generation_models(snapshot)
         workflow = snapshot['workflow_spec']

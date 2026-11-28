@@ -14,6 +14,8 @@ import type {
   AgentTemplate,
 } from './types'
 
+import { accountStorageKey, apiFetch as fetch, sessionSignal } from './sessionApi'
+
 const API_PREFIX = '/api/v1'
 
 export function protocolRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -238,18 +240,18 @@ export async function streamLegacyQuestion(
 }
 
 
-const PENDING_RUN = 'maqa.pending-run'
+const pendingRunKey = () => accountStorageKey('pending-run')
 export interface PendingRun { question: string; selection?: RunSelection; clientRequestId: string; runId?: string }
 export function getPendingRun(): PendingRun | undefined {
   try {
-    const value = JSON.parse(localStorage.getItem(PENDING_RUN) || 'null')
+    const value = JSON.parse(localStorage.getItem(pendingRunKey()) || 'null')
     return value && typeof value.question === 'string' && typeof value.clientRequestId === 'string'
       && (!value.runId || typeof value.runId === 'string') ? value : undefined
   } catch { return undefined }
 }
 function savePending(run?: PendingRun) {
-  if (run) localStorage.setItem(PENDING_RUN, JSON.stringify(run))
-  else localStorage.removeItem(PENDING_RUN)
+  if (run) localStorage.setItem(pendingRunKey(), JSON.stringify(run))
+  else localStorage.removeItem(pendingRunKey())
 }
 export function cancelBackgroundRun(id: string): Promise<RunActivity> {
   return knowledgeJson(`${API_PREFIX}/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
@@ -267,13 +269,14 @@ function abortableDelay(signal?: AbortSignal) {
   })
 }
 export async function followBackgroundRun(id: string, onEvent: (event: StreamEvent) => void, signal?: AbortSignal) {
+  signal = sessionSignal(signal)
   let after = -1
   let terminal = false
   while (!signal?.aborted && !terminal) {
     try {
       const response = await fetch(`${API_PREFIX}/runs/${encodeURIComponent(id)}/events/stream?after_sequence=${after}`, { signal })
       if (!response.ok) {
-        if ([404, 422].includes(response.status)) throw new KnowledgeImportError('后台运行记录不存在，请在运行历史中核对。')
+        if ([403, 404, 422].includes(response.status)) throw new KnowledgeImportError('无法访问这条运行记录。')
         throw new Error('连接暂时不可用')
       }
       if (!response.body) throw new Error('未收到事件流')
@@ -310,6 +313,7 @@ export async function followBackgroundRun(id: string, onEvent: (event: StreamEve
   if (terminal && getPendingRun()?.runId === id) savePending()
 }
 export async function resumeBackgroundRun(pending: PendingRun, onEvent: (event: StreamEvent) => void, signal?: AbortSignal) {
+  signal = sessionSignal(signal)
   while (!pending.runId) {
     const selection = pending.selection
     try {
@@ -324,7 +328,7 @@ export async function resumeBackgroundRun(pending: PendingRun, onEvent: (event: 
       savePending(pending)
       onEvent({ type: 'run_activity', run_id: response.run_id, timestamp: new Date().toISOString(), payload: response as unknown as Record<string, unknown> })
     } catch (error) {
-      if (signal?.aborted) throw error
+      if (signal?.aborted || error instanceof DOMException && error.name === 'AbortError') throw error
       if (error instanceof KnowledgeImportError && error.httpStatus && error.httpStatus < 500) {
         if (getPendingRun()?.clientRequestId === pending.clientRequestId) savePending()
         throw error

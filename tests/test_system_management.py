@@ -5,7 +5,7 @@ import json
 import sqlite3
 
 import pytest
-from fastapi.testclient import TestClient
+from fixture_http import AdminClient as TestClient
 
 from backend.app import app
 from src.knowledge.store import KnowledgeStore

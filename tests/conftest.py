@@ -8,6 +8,9 @@ def offline_network_guard(request, monkeypatch):
     if request.node.get_closest_marker('integration'):
         return
     from backend.app import app
+    monkeypatch.setenv('MAQA_AUTH_MODE', 'local-demo')
+    monkeypatch.setenv('MAQA_DEV_WEB_PORT', '5273')
+    monkeypatch.setenv('MAQA_DEV_API_PORT', '8100')
     monkeypatch.setattr(app.state, 'interactive_in_process', True, raising=False)
     # Inherited by subprocesses as a second barrier; fake ChatLike objects remain usable.
     monkeypatch.setenv('MAQA_DISABLE_MODEL_CALLS', '1')

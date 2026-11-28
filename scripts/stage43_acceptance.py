@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 
 from fastapi.testclient import TestClient
 from backend.app import app
+from scripts.http_session import login_client
 from src.runtime.protocol_store import digest
 
 
@@ -40,6 +41,7 @@ def main():
     if any((root / child).exists() for child in ('protocols', 'systems', 'knowledge', 'runs.sqlite3')):
         raise SystemExit('Use a fresh isolated root; existing catalogs must not be reused by real-model acceptance.')
     root.mkdir(parents=True, exist_ok=True)
+    os.environ['MAQA_AUTH_MODE'] = 'local-demo'
     for name, child in [('MAQA_PROTOCOLS_DIR', 'protocols'), ('MAQA_SYSTEMS_DIR', 'systems'),
                         ('MAQA_KNOWLEDGE_DIR', 'knowledge'), ('MAQA_RUN_DB_PATH', 'runs.sqlite3'),
                         ('MAQA_EXPERIMENT_CATALOG_PATH', 'missing-experiments.json')]:
@@ -50,7 +52,8 @@ def main():
         browser_acceptance='pending_combined_stage42_stage43', runs=[], checks={})
     def persist(): (root / 'results.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     stable_systems, stable_runs = {}, {}
-    with TestClient(app) as client:
+    with TestClient(app, base_url='http://127.0.0.1:8100', client=('127.0.0.1', 50000)) as client:
+        login_client(client, 'admin', 'admin123')
         def request(method, path, **kwargs):
             response = client.request(method, path, **kwargs); response.raise_for_status(); return response.json()
         defaults = {t['agent_type']: t['defaults'] for t in request('GET', '/api/v1/agent-templates')['items']}
@@ -140,7 +143,8 @@ def main():
         run('debate_agreement', 'debate', sources[:2], question, 'Northbridge', True)
         run('debate_conflict', 'debate', [sources[0], sources[2]], question, verified=False)
         run('pipeline_insufficient', 'pipeline', sources[:1], 'Who is the director of Cedar Institute?', verified=False)
-    with TestClient(app) as client:
+    with TestClient(app, base_url='http://127.0.0.1:8100', client=('127.0.0.1', 50000)) as client:
+        login_client(client, 'admin', 'admin123')
         for key, document in stable_systems.items(): assert client.get(f'/api/v1/systems/{key}').json() == document
         for key, checksum in stable_runs.items(): assert digest(client.get(f'/api/v1/runs/{key}').json()) == checksum
     report['checks'].update(sse_history_equal=True, identities_and_outputs_preserved=True, usage_equal=True,

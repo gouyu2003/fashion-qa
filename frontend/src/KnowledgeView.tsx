@@ -22,7 +22,8 @@ function formatSize(bytes?: number) {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KiB`
 }
 
-export default function KnowledgeView({ disabled, onChanged, onUse }: {
+export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = false }: {
+  readOnly?: boolean
   disabled: boolean
   onChanged: () => Promise<void>
   onUse: (sourceId: string, version: number) => void
@@ -240,7 +241,7 @@ export default function KnowledgeView({ disabled, onChanged, onUse }: {
           <p>先选资料来源与版本，再核对文件清单、分页片段和索引状态。</p>
         </div>
         <div className="knowledge-head-actions">
-          <Button type="primary" disabled={busy || loading} onClick={() => { setImportOpen(true); setError(''); setNotice('') }}>导入资料</Button>
+          {!readOnly && <Button type="primary" disabled={busy || loading} onClick={() => { setImportOpen(true); setError(''); setNotice('') }}>导入资料</Button>}
           <Button disabled={busy || loading} onClick={() => void refresh(detail?.source_id).catch((reason: Error) => setError(reason.message))}>刷新</Button>
         </div>
       </header>
@@ -263,7 +264,7 @@ export default function KnowledgeView({ disabled, onChanged, onUse }: {
                 <span>{STATUS[item.status]} · 可用版本 {item.current_version ?? '无'} · {item.file_count} 个文件 · {item.chunk_count} 个片段</span>
               </button>
             ))}
-          </div> : !loading ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有用户资料，请先导入材料。" /> : null}
+          </div> : !loading ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={readOnly ? '暂无可查看的资料。' : '还没有用户资料，请先导入材料。'} /> : null}
 
         </aside>
 
@@ -278,10 +279,10 @@ export default function KnowledgeView({ disabled, onChanged, onUse }: {
               </div>
               <div className="knowledge-detail-actions">
                 <Tag color={STATUS_COLOR[detail.status]}>{STATUS[detail.status]}</Tag>
-                <Button type="primary" disabled={locked || !selectedReady || Boolean(previewError) || chunksLoading}
+                {!readOnly && <><Button type="primary" disabled={locked || !selectedReady || Boolean(previewError) || chunksLoading}
                   onClick={() => { if (version !== undefined) onUse(detail.source_id, version) }}>用于实时运行</Button>
                 <Button danger disabled={locked || loading || detail.versions.some(entry => entry.status === 'importing')}
-                  onClick={() => setDeleteTarget(detail)}>删除资料</Button>
+                  onClick={() => setDeleteTarget(detail)}>删除资料</Button></>}
               </div>
             </div>
 
@@ -291,11 +292,11 @@ export default function KnowledgeView({ disabled, onChanged, onUse }: {
                   options={detail.versions.map((entry) => ({ value: entry.version, label: `版本 ${entry.version} · ${STATUS[entry.status]}` }))}
                   onChange={(value) => { setVersion(value); setPage(1) }} />
               </label>
-              <p>索引：{selectedVersion?.index_version ?? '未记录'} · 分词：{selectedVersion?.tokenizer ?? '未记录'}。旧索引保留，如需中文支持请导入新版本。</p>
+              <p>索引：{selectedVersion?.index_version ?? '未记录'} · 分词：{selectedVersion?.tokenizer ?? '未记录'}。{!readOnly && '旧索引保留，如需中文支持请导入新版本。'}</p>
             </div>
 
             {selectedVersion?.error ? <Alert type="error" message={selectedVersion.error.code} description={selectedVersion.error.message} /> : null}
-            {detail.versions.some(entry => entry.status === 'importing') ? <p className="knowledge-detail-note">正在导入，完成后可删除此资料。</p> : null}
+            {detail.versions.some(entry => entry.status === 'importing') ? <p className="knowledge-detail-note">{readOnly ? '资料正在导入。' : '正在导入，完成后可删除此资料。'}</p> : null}
 
             <div className="knowledge-facts" aria-label="版本索引状态">
               <div><span>版本</span><strong>{version ?? '—'}</strong></div>
@@ -346,12 +347,12 @@ export default function KnowledgeView({ disabled, onChanged, onUse }: {
               {chunks && chunks.total > 10 ? <Pagination current={page} total={chunks.total} pageSize={10} showSizeChanger={false} onChange={setPage} /> : null}
             </section>
 
-            {selectedReady && version !== undefined && <KnowledgeSearch key={`${detail.source_id}-${version}`} sourceId={detail.source_id} version={version} />}
+            {selectedReady && version !== undefined && <KnowledgeSearch key={`${detail.source_id}-${version}`} sourceId={detail.source_id} version={version} readOnly={readOnly} />}
           </>}
         </section>
       </div>
 
-      <Drawer title="导入资料" open={importOpen} size="min(460px, 100vw)" onClose={() => setImportOpen(false)} destroyOnHidden>
+      {!readOnly && <><Drawer title="导入资料" open={importOpen} size="min(460px, 100vw)" onClose={() => setImportOpen(false)} destroyOnHidden>
         <div className="knowledge-import-form">
           <p>导入中文、英文或混合的 UTF-8 TXT/MD 文件。每份资料可包含多个文件，用同一组材料进行问答。</p>
           <label>导入目标
@@ -379,7 +380,7 @@ export default function KnowledgeView({ disabled, onChanged, onUse }: {
         onOk={() => void handleDelete()}>
         <p>确定删除「{deleteTarget?.name}」及其全部版本的可选入口吗？删除后，它将从资料列表及新配置选项中移除，也不能再导入新版本。</p>
         <p>已有系统快照及历史记录所需的固定版本材料仍会保留在本地，不会清除。这项操作不会修改已有系统配置。</p>
-      </Modal>
+      </Modal></>}
     </main>
   )
 }

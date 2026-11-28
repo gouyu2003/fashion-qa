@@ -2,7 +2,7 @@ import json
 import subprocess
 from time import monotonic, sleep
 import pytest
-from fastapi.testclient import TestClient
+from fixture_http import AdminClient as TestClient
 
 from backend.app import app, build_api_run_context
 from src.runtime.models import RunRecord, RunMetrics, RunError

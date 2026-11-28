@@ -11,7 +11,8 @@ from typing import Callable
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse, JSONResponse
 
 from backend.schemas import (
@@ -28,7 +29,12 @@ from backend.schemas import (
     SourceOption,
 )
 from src.config_loader import load_json
-from backend.streaming import stream_qa_events
+from backend.auth_api import (
+    allow_stream, auth_error, auth_response, auth_router, authenticate, enforce_role,
+    ensure_run_access, is_admin, users_router,
+)
+from backend.auth_store import AuthError, AuthSettings, AuthStore
+from backend.member_views import MemberRunSummary, activity_view, run_view
 from backend.knowledge_api import router as knowledge_router
 from backend.systems_api import router as systems_router
 from backend.systems_api import templates_router
@@ -93,6 +99,8 @@ async def lifespan(app: FastAPI):
     load_dotenv()
     app.state.run_service = app.state.run_service_factory()
     service = app.state.run_service
+    app.state.auth = AuthStore(service.repository, AuthSettings.from_environment())
+    admin_id = app.state.auth.initialize()
     def offline_launcher(manager, context):
         from src.runtime.interactive_worker import execute
         Thread(target=execute, args=(manager.repository, context.run_id, manager.row(context.run_id)['token']),
@@ -100,10 +108,10 @@ async def lifespan(app: FastAPI):
     # An injected service factory is the in-process test seam, including patched role models.
     app.state.interactive = InteractiveRuns(service.repository,
         launcher=offline_launcher if getattr(app.state, 'interactive_in_process', False) or app.state.run_service_factory is not build_default_run_service else None)
-    app.state.interactive.reconcile_all()
     app.state.system_store = SystemStore()
-    app.state.chat = ChatStore(service.repository, app.state.interactive, app.state.system_store)
+    app.state.chat = ChatStore(service.repository, app.state.interactive, app.state.system_store, admin_id)
     app.state.chat.initialize()
+    app.state.interactive.reconcile_all()
     app.state.knowledge_store = KnowledgeStore()
     app.state.knowledge_store.recover_interrupted()
     try:
@@ -112,12 +120,14 @@ async def lifespan(app: FastAPI):
         del app.state.run_service
         del app.state.knowledge_store
         del app.state.system_store
+        del app.state.auth
 
 
 app = FastAPI(
     title="Multi-Agent QA V0 API",
     version="0.1.0",
     lifespan=lifespan,
+    dependencies=[Depends(enforce_role)],
 )
 app.state.run_service_factory = build_default_run_service
 app.include_router(knowledge_router)
@@ -126,14 +136,18 @@ app.include_router(templates_router)
 app.include_router(protocols_router)
 app.include_router(evaluations_router)
 app.include_router(chat_router)
+app.include_router(auth_router)
+app.include_router(users_router)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5273", "http://127.0.0.1:5273"],
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Content-Type"],
-)
+app.middleware('http')(authenticate)
+app.add_exception_handler(AuthError, auth_error)
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_validation(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith(('/api/v1/auth/', '/api/v1/users')):
+        return auth_response(422, '账号信息格式不正确，请核对用户名与密码长度。')
+    return await request_validation_exception_handler(request, exc)
 
 
 def aware_started_from(started_from: datetime | None = None) -> datetime | None:
@@ -157,7 +171,12 @@ async def evaluation_failure_handler(_request: Request, exc: EvaluationFailure):
 
 
 @app.exception_handler(ExecutionFailure)
-async def execution_failure_handler(_request: Request, exc: ExecutionFailure):
+async def execution_failure_handler(request: Request, exc: ExecutionFailure):
+    if exc.active_run_id and not is_admin(request):
+        try:
+            ensure_run_access(request, exc.active_run_id)
+        except HTTPException:
+            return JSONResponse(status_code=exc.status, content={'detail': '当前问答服务忙，请稍后重试。'})
     return JSONResponse(status_code=exc.status, content={"detail": str(exc), "active_run_id": exc.active_run_id})
 
 
@@ -324,7 +343,8 @@ def system_options() -> SystemOptionsResponse:
 @app.post("/api/v1/qa/stream")
 def stream_question(body: QuestionRequest, request: Request) -> StreamingResponse:
     submitted = submit_question(BackgroundQuestionRequest(**body.model_dump()), request)
-    return StreamingResponse(request.app.state.interactive.subscribe(submitted['run_id'], legacy=True),
+    run_id = submitted['run_id']
+    return StreamingResponse(request.app.state.interactive.subscribe(run_id, legacy=True, can_stream=lambda: allow_stream(request, run_id)),
         media_type='text/event-stream', headers={'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no'})
 
 
@@ -334,6 +354,8 @@ def submit_question(body: BackgroundQuestionRequest, request: Request):
     excluded = {'client_request_id'} | ({'retrieval_mode'} if body.retrieval_mode is None else set())
     fingerprint = request_fingerprint(body.model_dump(exclude=excluded))
     key = body.client_request_id or uuid4().hex
+    if key.startswith('chat:'):
+        raise HTTPException(422, '提交编号无效。')
     existing = manager.existing(key, fingerprint)
     if existing:
         return existing
@@ -358,18 +380,24 @@ def submit_question(body: BackgroundQuestionRequest, request: Request):
 
 @app.get('/api/v1/runs/{run_id}/status')
 def execution_status(run_id: str, request: Request):
-    return request.app.state.interactive.status(run_id)
+    ensure_run_access(request, run_id)
+    status = request.app.state.interactive.status(run_id)
+    return status if is_admin(request) else activity_view(status)
 
 
 @app.post('/api/v1/runs/{run_id}/cancel')
 def cancel_run(run_id: str, request: Request):
-    return request.app.state.interactive.cancel(run_id)
+    ensure_run_access(request, run_id)
+    status = request.app.state.interactive.cancel(run_id)
+    return status if is_admin(request) else activity_view(status)
 
 
 @app.get('/api/v1/runs/{run_id}/events/stream')
 def subscribe_run(run_id: str, request: Request, after_sequence: int = Query(-1, ge=-1)):
+    ensure_run_access(request, run_id)
     request.app.state.interactive.row(run_id)
-    return StreamingResponse(request.app.state.interactive.subscribe(run_id, after_sequence),
+    return StreamingResponse(request.app.state.interactive.subscribe(
+        run_id, after_sequence, can_stream=lambda: allow_stream(request, run_id), public=not is_admin(request)),
         media_type='text/event-stream', headers={'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no'})
 
 
@@ -407,9 +435,16 @@ def list_runs(
     )
 
 
-@app.get("/api/v1/runs/{run_id}", response_model=RunDetail)
+@app.get("/api/v1/runs/{run_id}", response_model=RunDetail | MemberRunSummary)
 def get_run_detail(run_id: str, request: Request,
-                   experiment_id: str | None = Query(default=None, min_length=1)) -> RunDetail:
+                   experiment_id: str | None = Query(default=None, min_length=1)) -> RunDetail | MemberRunSummary:
+    if not is_admin(request):
+        if experiment_id is not None:
+            raise HTTPException(403, '实验档案仅供管理员访问。')
+        ensure_run_access(request, run_id)
+        request.app.state.interactive.reconcile(run_id)
+        run = request.app.state.run_service.repository.get_run(run_id)
+        return run_view(run)
     request.app.state.interactive.reconcile_all()
     detail = history_reader(request).detail(run_id, experiment_id)
     if detail is None:

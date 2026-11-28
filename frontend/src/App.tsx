@@ -45,6 +45,8 @@ import HistoryView from './HistoryView'
 import { EmbeddingIndexControl, RetrievalMode } from './RetrievalMode'
 import type { RetrievalMode as Mode } from './types'
 import { MessageOutlined } from '@ant-design/icons'
+import AccountMenu from './AccountMenu'
+import { useSession } from './SessionContext'
 import KnowledgeView from './KnowledgeView'
 import SystemsView from './SystemsView'
 import EvaluationsView from './EvaluationsView'
@@ -499,7 +501,12 @@ function ResultPanel({ result, durationMs, source }: { result?: RunResult; durat
   )
 }
 
+function Forbidden() {
+  return <main className="history-workspace"><h1>403 · 无权访问</h1><Link to="/chat">返回问答</Link></main>
+}
+
 export default function App() {
+  const admin = useSession()?.session.user.role !== 'user'
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [desktopRail, setDesktopRail] = useState(() => window.matchMedia(DESKTOP_RAIL_QUERY).matches)
   const navigate = useNavigate()
@@ -518,7 +525,7 @@ export default function App() {
   const [question, setQuestion] = useState('')
   const [run, dispatch] = useReducer(runReducer, initialRunState)
   const abortRef = useRef<AbortController | undefined>(undefined)
-  const restoredSubmission = useRef(getPendingRun())
+  const restoredSubmission = useRef(admin ? getPendingRun() : undefined)
 
   useEffect(() => {
     const media = window.matchMedia(DESKTOP_RAIL_QUERY)
@@ -555,6 +562,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    if (!admin) return
     const controller = new AbortController()
     Promise.all([getSystemInfo(controller.signal), getSystemOptions(controller.signal)])
       .then(([info, choices]) => {
@@ -575,7 +583,7 @@ export default function App() {
         setSystemError(error instanceof Error ? error.message : '后端连接失败')
       })
     return () => controller.abort()
-  }, [])
+  }, [admin])
 
   const agents = useMemo(
     () =>
@@ -695,8 +703,9 @@ export default function App() {
 
   const isRunning = run.status === 'running'
   const completedSteps = run.steps.filter((step) => step.status === 'completed').length
-  const serviceStatus = systemError ? 'error' : options ? 'success' : 'processing'
-  const serviceLabel = systemError ? '配置不可用' : options ? '服务正常' : '正在连接'
+  const serviceReady = !admin || options
+  const serviceStatus = systemError ? 'error' : serviceReady ? 'success' : 'processing'
+  const serviceLabel = systemError ? '配置不可用' : serviceReady ? '服务正常' : '正在连接'
   const workflowLabel = shownWorkflow?.workflow_id ?? '等待配置'
   const modelNames = managedSelection ? selectedModels.join('、') || '本地检索' : system?.model_name ?? 'DeepSeek · Bailian'
   const modelTag = managedSelection && selectedModels.length > 1 ? '多个模型' : modelNames
@@ -710,7 +719,7 @@ export default function App() {
           <MenuOutlined />
         </button>
         <div className="app-mobile-brand"><strong>服装企划问答工作台</strong></div>
-        <Badge status={serviceStatus} text={systemError ? '配置异常' : options ? '在线' : '连接中'} />
+        <Badge status={serviceStatus} text={systemError ? '配置异常' : serviceReady ? '在线' : '连接中'} />
       </header>
 
       <aside className="app-sidebar" data-open={sidebarOpen}>
@@ -729,7 +738,7 @@ export default function App() {
           <MenuOutlined />
         </button>
         <nav id="workspace-navigation" className="workspace-nav" aria-label="工作区视图">
-          {NAV_GROUPS.map(({ label, links }) => (
+          {(admin ? NAV_GROUPS : NAV_GROUPS.slice(0, 1)).map(({ label, links }) => (
             <div className="nav-group" key={links[0].to}>
               {label && <span className="nav-group-label">{label}</span>}
               {links.map(({ to, label, icon, end }) => (
@@ -744,20 +753,20 @@ export default function App() {
           ))}
         </nav>
         <div className="system-badges">
-          <Tag variant="filled">{workflowLabel}</Tag>
-          <Tag variant="filled">{modelTag}</Tag>
-          <Tooltip {...railTooltipProps} title={`${serviceLabel} · ${shownWorkflow?.name ?? workflowLabel} · ${modelNames}`}>
+          {admin && <><Tag variant="filled">{workflowLabel}</Tag><Tag variant="filled">{modelTag}</Tag></>}
+          <Tooltip {...railTooltipProps} title={admin ? `${serviceLabel} · ${shownWorkflow?.name ?? workflowLabel} · ${modelNames}` : serviceLabel}>
             <div className="system-status" tabIndex={desktopRail ? 0 : undefined} role={desktopRail ? 'group' : undefined} aria-label={desktopRail ? serviceLabel : undefined}>
               <Badge status={serviceStatus} text={serviceLabel} />
             </div>
           </Tooltip>
+          <AccountMenu desktop={desktopRail} />
         </div>
       </aside>
       {sidebarOpen ? <button type="button" className="app-nav-scrim" aria-label="关闭导航菜单" onClick={closeSidebar} /> : null}
 
       <div className="app-content">
       {/* Keep both editors mounted so navigation preserves their unsaved drafts. */}
-      <div hidden={!systemsActive}><SystemsView options={options} active={systemsActive} onManageProtocols={() => navigate('/protocols')} disabled={isRunning} onHistory={id => navigate(`/history?${new URLSearchParams({ systemId: id })}`)} onDeleted={id => {
+      {admin && <><div hidden={!systemsActive}><SystemsView options={options} active={systemsActive} onManageProtocols={() => navigate('/protocols')} disabled={isRunning} onHistory={id => navigate(`/history?${new URLSearchParams({ systemId: id })}`)} onDeleted={id => {
         if (managedSelection?.systemId !== id) return
         setManagedSelection(undefined); setSubmittedSelection(undefined); dispatch({ type: 'clear' })
         setWorkflowId(options?.default_workflow_id ?? ''); setSourceId(options?.default_source_id ?? '')
@@ -766,16 +775,16 @@ export default function App() {
         setManagedSelection(selection); setWorkflowId(selection.document.workflow_id ?? ''); setSourceId(selection.document.source_id ?? '')
         setSourceVersion(selection.document.source_version ?? undefined); setSubmittedSelection(undefined); dispatch({ type: 'clear' }); navigate('/run')
       }} /></div>
-      <div hidden={!protocolsActive}><ProtocolsView active={protocolsActive} disabled={isRunning} onReturnToSystems={() => navigate('/systems')} /></div>
+      <div hidden={!protocolsActive}><ProtocolsView active={protocolsActive} disabled={isRunning} onReturnToSystems={() => navigate('/systems')} /></div></>}
       <Routes>
         <Route path="/" element={<Navigate to="/chat" replace />} />
-        <Route path="/systems" element={null} />
-        <Route path="/protocols" element={null} />
-        <Route path="/history" element={<HistoryView />} />
+        <Route path="/systems" element={admin ? null : <Forbidden />} />
+        <Route path="/protocols" element={admin ? null : <Forbidden />} />
+        <Route path="/history" element={admin ? <HistoryView /> : <Forbidden />} />
         <Route path="/chat/:conversationId?" element={<Suspense fallback={<Skeleton active />}><ChatView /></Suspense>} />
-        <Route path="/evaluations" element={<EvaluationsView />} />
-        <Route path="/knowledge" element={<KnowledgeView disabled={isRunning} onChanged={refreshOptions} onUse={useKnowledge} />} />
-        <Route path="/run" element={<main className="run-workspace">
+        <Route path="/evaluations" element={admin ? <EvaluationsView /> : <Forbidden />} />
+        <Route path="/knowledge" element={<KnowledgeView readOnly={!admin} disabled={isRunning} onChanged={refreshOptions} onUse={useKnowledge} />} />
+        <Route path="/run" element={admin ? <main className="run-workspace">
           <section className="run-hero">
             <div>
               <span className="section-kicker">QUESTION TO EVIDENCE</span>
@@ -973,7 +982,7 @@ export default function App() {
               </div>,
             },
           ]} />
-        </main>} />
+        </main> : <Forbidden />} />
         <Route path="*" element={
           <main className="history-workspace">
             <h1>页面不存在</h1>

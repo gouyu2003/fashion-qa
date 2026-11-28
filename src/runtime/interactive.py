@@ -147,22 +147,47 @@ class InteractiveRuns:
                 'last_progress_at': records[-1]['timestamp'] if records else events[-1].timestamp.isoformat() if events else row['created_at'],
                 'events_url': f'/api/v1/runs/{run_id}/events/stream', 'timings': summarize_timings(records)}
 
-    def subscribe(self, run_id, after=-1, *, legacy=False):
-        from backend.streaming import encode_trace_event
+    def subscribe(self, run_id, after=-1, *, legacy=False, can_stream=lambda: True, public=False):
+        from backend.member_views import activity_view
+        from backend.schemas import StreamEnvelope
+        from backend.streaming import encode_sse, encode_trace_event
+
+        def encode(event):
+            if public:
+                if event.event_type not in ('run_completed', 'run_failed', 'run_cancelled'):
+                    return ''
+                return encode_sse(event.event_type, StreamEnvelope(
+                    run_id=run_id, timestamp=event.timestamp.isoformat(), payload={}))
+            return encode_trace_event(event)
+
         self.row(run_id)
         while True:
+            if not can_stream():
+                return
             for event in self.repository.get_events(run_id):
                 if event.sequence > after:
-                    yield ('' if legacy else f'id: {event.sequence}\n') + encode_trace_event(event)
                     after = event.sequence
+                    frame = encode(event)
+                    if frame:
+                        if not can_stream():
+                            return
+                        yield ('' if legacy else f'id: {after}\n') + frame
             status = self.status(run_id)
             if not legacy:
+                if not can_stream():
+                    return
+                if public:
+                    status = activity_view(status)
                 yield 'event: run_activity\ndata: ' + json.dumps({'run_id': run_id, 'timestamp': utcnow(), 'payload': status}, ensure_ascii=False) + '\n\n'
             if self.repository.get_run(run_id).status != 'running':
                 # A terminal commit can race with the first read; drain it before closing.
                 for event in self.repository.get_events(run_id):
                     if event.sequence > after:
-                        yield ('' if legacy else f'id: {event.sequence}\n') + encode_trace_event(event)
+                        frame = encode(event)
+                        if frame:
+                            if not can_stream():
+                                return
+                            yield ('' if legacy else f'id: {event.sequence}\n') + frame
                 return
             sleep(1)
 

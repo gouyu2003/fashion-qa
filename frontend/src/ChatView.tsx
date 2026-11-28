@@ -10,14 +10,17 @@ import FabricComparison from './FabricCard'
 import { collectFabricCards, documentKind } from './evidenceFacts'
 import { cancelBackgroundRun, followBackgroundRun, getManagedSystems, getRunDetail } from './api'
 import { RunDetailPanel } from './HistoryView'
+import EvidenceLocation from './EvidenceLocation'
+import { useSession } from './SessionContext'
+import { accountStorageKey, sessionSignal } from './sessionApi'
 import { ChatApiError, clearPendingChat, createConversation, deleteConversation, getChatMessages, getConversation, listConversations,
-  readPendingChat, renameConversation, savePendingChat, sendChatMessage } from './chatApi'
-import type { ChatMessage, Conversation, PendingChat, ChatSelection } from './chatApi'
+  readPendingChat, renameConversation, savePendingChat, sendChatMessage, getPublishedSystems, getMemberRunSummary, pendingChatPrefix } from './chatApi'
+import type { ChatMessage, Conversation, PendingChat, ChatSelection, PublishedSystem, MemberRunSummary, SourceSummary } from './chatApi'
 import type { ManagedSystem, StoredRunDetail, SystemDocument } from './types'
 import './chat.css'
 
 const statusLabel = { running: '执行中', completed: '已完成', failed: '执行失败', cancelled: '已停止', interrupted: '执行中断' }
-const draftKey = (id?: string) => `maqa.chat.composer.${id || 'new'}`
+const draftKey = (id?: string) => accountStorageKey(`chat.composer.${id || 'new'}`)
 const errorText = (error: unknown) => error instanceof Error ? error.message : '请求失败，请重试。'
 const isAbort = (error: unknown) => error instanceof Error && error.name === 'AbortError'
 const refLabel = (ref: Conversation['system_ref']) => `${ref.name} · ${ref.kind === 'draft' ? `草稿 r${ref.draft_revision}` : ref.system_version}`
@@ -52,11 +55,29 @@ function runnableVersions(system: ManagedSystem) {
   return system.versions.filter((doc) => Boolean(doc.version) && !!doc.snapshot.workflow_spec && !doc.snapshot.configuration_errors?.length)
 }
 
+function runnableDraft(system: ManagedSystem) {
+  return Boolean(system.draft.snapshot.workflow_spec && !system.draft.snapshot.configuration_errors?.length)
+}
+
 function latestVersion(system?: ManagedSystem) {
   if (!system) return undefined
   const runnable = runnableVersions(system)
   if (runnable.length) return runnable[0].version
-  return system.versions[0]?.version ?? `draft:${system.draft_revision}`
+  return runnableDraft(system) ? `draft:${system.draft_revision}` : undefined
+}
+
+const sourceLabels = (items?: SourceSummary[]) => items?.map(source => `${source.name}${source.version ? ` · v${source.version}` : ''}`) ?? []
+
+function MemberRunPanel({ detail }: { detail: MemberRunSummary }) {
+  return <article className="history-detail">
+    <h2>{detail.question}</h2>
+    <p>{statusLabel[detail.status]} · {detail.duration_ms == null ? '耗时未记录' : `${(detail.duration_ms / 1000).toFixed(1)} 秒`}</p>
+    <p>{detail.system_ref.name} · {detail.system_ref.system_version}</p>
+    <AnswerContent result={detail.result} />
+    {detail.result.supporting_evidence?.map((item, index) => <article key={item.evidence_id ?? index} className="history-evidence-item">
+      <strong>{item.source_title}</strong><EvidenceLocation evidence={item} /><p>{item.text}</p>
+    </article>)}
+  </article>
 }
 
 function snapshotSources(snapshot?: SystemDocument['snapshot']) {
@@ -135,6 +156,7 @@ function MessageBody({ message, onDetail, onCitations, citationsOpen, activeCita
 }
 
 export default function ChatView() {
+  const admin = useSession()?.session.user.role !== 'user'
   const { conversationId } = useParams()
   const navigate = useNavigate()
   const routeRef = useRef(conversationId)
@@ -142,6 +164,7 @@ export default function ChatView() {
   routeRef.current = conversationId
   const [list, setList] = useState<Conversation[]>([])
   const [systems, setSystems] = useState<ManagedSystem[]>([])
+  const [publishedSystems, setPublishedSystems] = useState<PublishedSystem[]>([])
   const [systemId, setSystemId] = useState<string>()
   const [version, setVersion] = useState<string>()
   const [conversation, setConversation] = useState<Conversation>()
@@ -167,6 +190,7 @@ export default function ChatView() {
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [detailId, setDetailId] = useState<string>()
   const [detail, setDetail] = useState<StoredRunDetail>()
+  const [summary, setSummary] = useState<MemberRunSummary>()
   const [detailError, setDetailError] = useState('')
   const [reload, setReload] = useState(0)
   const scroller = useRef<HTMLDivElement>(null)
@@ -183,9 +207,18 @@ export default function ChatView() {
     catch (e) { if (!isAbort(e)) setListError(errorText(e)) }
   }, [])
   const refreshSystems = useCallback(async (signal?: AbortSignal) => {
-    try { const data = await getManagedSystems(signal); if (!signal?.aborted) { setSystems(data.items); setSystemsError('') } }
+    try {
+      if (admin) {
+        const data = await getManagedSystems(signal)
+        if (!signal?.aborted) setSystems(data.items)
+      } else {
+        const data = await getPublishedSystems(signal)
+        if (!signal?.aborted) setPublishedSystems(data.items)
+      }
+      if (!signal?.aborted) setSystemsError('')
+    }
     catch (e) { if (!isAbort(e)) setSystemsError(errorText(e)) }
-  }, [])
+  }, [admin])
   const loadChat = useCallback(async (id: string, signal?: AbortSignal) => {
     const generation = ++chatLoadGeneration.current
     const [doc, history] = await Promise.all([getConversation(id, signal), getChatMessages(id, signal)])
@@ -197,16 +230,19 @@ export default function ChatView() {
   const performSubmit = useCallback(async (saved: PendingChat, origin?: string) => {
     if (submissionRef.current) return
     submissionRef.current = true
+    const signal = sessionSignal()
     setSubmitting(true); setError(''); setBusyRun(undefined)
     let request = { ...saved }
     savePendingChat(request, origin)
     try {
       if (!request.conversationId) {
         const created = await createConversation(request.selection, request.createId)
+        signal?.throwIfAborted()
         request = { ...request, conversationId: created.conversation_id }
         savePendingChat(request, origin)
       }
       await sendChatMessage(request.conversationId!, request.question, request.requestId)
+      signal?.throwIfAborted()
       clearPendingChat(request, origin)
       localStorage.removeItem(draftKey(origin))
       void refreshList()
@@ -216,6 +252,7 @@ export default function ChatView() {
         else navigate(`/chat/${request.conversationId}`)
       }
     } catch (e) {
+      if (signal?.aborted || isAbort(e)) return
       if (routeRef.current === origin) {
         if (e instanceof ChatApiError && e.status < 500) {
           clearPendingChat(request, origin); setPending(undefined); setBusyRun(e.activeRunId)
@@ -234,7 +271,7 @@ export default function ChatView() {
       if (routeRef.current) void loadChat(routeRef.current).catch(e => setError(errorText(e)))
     }
     window.addEventListener('focus', onFocus)
-    const onStorage = (event: StorageEvent) => { if (event.key?.startsWith('maqa.chat.pending.')) onFocus() }
+    const onStorage = (event: StorageEvent) => { if (event.key?.startsWith(pendingChatPrefix())) onFocus() }
     window.addEventListener('storage', onStorage)
     return () => { ctrl.abort(); window.removeEventListener('focus', onFocus); window.removeEventListener('storage', onStorage) }
   }, [loadChat, refreshList, refreshSystems])
@@ -283,25 +320,33 @@ export default function ChatView() {
   useEffect(() => {
     if (!detailId) return
     const ctrl = new AbortController()
-    setDetail(undefined); setDetailError('')
-    getRunDetail(detailId, ctrl.signal).then(value => { if (!ctrl.signal.aborted) setDetail(value) }).catch(e => { if (!isAbort(e)) setDetailError(errorText(e)) })
+    setDetail(undefined); setSummary(undefined); setDetailError('')
+    const task = admin
+      ? getRunDetail(detailId, ctrl.signal).then(value => { if (!ctrl.signal.aborted) setDetail(value) })
+      : getMemberRunSummary(detailId, ctrl.signal).then(value => { if (!ctrl.signal.aborted) setSummary(value) })
+    void task.catch(e => { if (!isAbort(e)) setDetailError(errorText(e)) })
     return () => ctrl.abort()
-  }, [detailId])
+  }, [admin, detailId])
 
-  const runnableSystems = useMemo(() => systems.filter((item) => runnableVersions(item).length), [systems])
+  const runnableSystems = useMemo(() => admin ? systems.filter(item => latestVersion(item)) : publishedSystems, [admin, systems, publishedSystems])
   const activeSystemId = systemId ?? (runnableSystems.length === 1 ? runnableSystems[0].system_id : undefined)
   const system = systems.find((item) => item.system_id === activeSystemId)
-  const activeVersion = version ?? latestVersion(system)
+  const publishedSystem = publishedSystems.find(item => item.system_id === activeSystemId)
+  const activeVersion = version ?? (admin ? latestVersion(system) : publishedSystem?.versions[0]?.version)
+  const publishedVersion = publishedSystem?.versions.find(item => item.version === activeVersion)
+  const systemChoices = admin ? systems.map(item => ({
+    value: item.system_id, label: latestVersion(item) ? item.draft.name : `${item.draft.name}（无可用版本）`, disabled: !latestVersion(item),
+  })) : publishedSystems.map(item => ({ value: item.system_id, label: item.name }))
   const versionOptions: { value: string; label: string; disabled?: boolean }[] = system ? [
     ...system.versions.map(doc => ({ value: doc.version!, label: `发布版本 ${doc.version}${runnableVersions(system)[0]?.version === doc.version ? '（最新）' : ''}` })),
-    { value: `draft:${system.draft_revision}`, label: `已保存草稿 r${system.draft_revision}`, disabled: !system.draft.snapshot.workflow_spec || !!system.draft.snapshot.configuration_errors?.length },
-  ] : []
+    { value: `draft:${system.draft_revision}`, label: `已保存草稿 r${system.draft_revision}`, disabled: !runnableDraft(system) },
+  ] : publishedSystem?.versions.map((doc, index) => ({ value: doc.version, label: `发布版本 ${doc.version}${index === 0 ? '（最新）' : ''}` })) ?? []
   const selectedDoc = system && (activeVersion?.startsWith('draft:') ? system.draft : system.versions.find(doc => doc.version === activeVersion))
   const activeDocRunnable = !!selectedDoc && !!selectedDoc.snapshot.workflow_spec && !selectedDoc.snapshot.configuration_errors?.length
-  const selection: ChatSelection | undefined = activeSystemId && activeVersion && activeDocRunnable ? { system_id: activeSystemId,
+  const selection: ChatSelection | undefined = activeSystemId && activeVersion && (activeDocRunnable || publishedVersion) ? { system_id: activeSystemId,
     ...(activeVersion.startsWith('draft:') ? { draft_revision: Number(activeVersion.slice(6)) } : { system_version: activeVersion }) } : undefined
   const snapshot = conversationId ? conversation?.config_snapshot : selectedDoc?.snapshot
-  const sourceNames = snapshotSources(snapshot)
+  const sourceNames = admin ? snapshotSources(snapshot) : sourceLabels(conversationId ? conversation?.sources : publishedVersion?.sources)
   const sourceStatus = sourceNames.length ? `已绑定 ${sourceNames.length} 个知识源` : '尚未绑定知识源'
   const composerDisabled = submitting || !!pending || loading || (!!conversationId && !conversation)
   const latestMessage = messages.at(-1)
@@ -309,11 +354,12 @@ export default function ChatView() {
   const noRunnableConfig = !!systems.length && !runnableSystems.length
   const shownSystemName = conversation ? refLabel(conversation.system_ref) : system
     ? `${system.draft.name} · ${activeVersion?.startsWith('draft:') ? `草稿 r${activeVersion.slice(6)}` : activeVersion ?? '未选择版本'}`
-    : '未选择系统'
+    : publishedVersion ? `${publishedVersion.name} · ${publishedVersion.version}` : '未选择系统'
 
   function pickSystem(id: string) {
     setSystemId(id)
-    setVersion(latestVersion(systems.find(item => item.system_id === id)))
+    setVersion(admin ? latestVersion(systems.find(item => item.system_id === id))
+      : publishedSystems.find(item => item.system_id === id)?.versions[0]?.version)
     setError('')
   }
 
@@ -397,8 +443,8 @@ export default function ChatView() {
             <div>
               <p><span>系统</span><strong>{conversation ? refLabel(conversation.system_ref) : shownSystemName}</strong></p>
               <p><span>资料</span><strong>{sourceNames.join('、') || '尚未绑定资料'}</strong></p>
-              <p><span>协议</span><strong>{snapshot?.protocol?.protocol_name || snapshot?.workflow_spec?.protocol_id || '按所选系统版本'}</strong></p>
-              {conversation ? <p><span>策略</span><strong>{conversation.chat_policy_version || '原有策略'}</strong></p> : null}
+              {admin && <p><span>协议</span><strong>{snapshot?.protocol?.protocol_name || snapshot?.workflow_spec?.protocol_id || '按所选系统版本'}</strong></p>}
+              {admin && conversation ? <p><span>策略</span><strong>{conversation.chat_policy_version || '原有策略'}</strong></p> : null}
             </div>
           </details>
         </div>
@@ -417,12 +463,12 @@ export default function ChatView() {
           {!conversationId ? <section className="chat-scope" aria-label="本次问答范围">
             <header><strong>本次问答范围</strong><Tag>创建后版本固定</Tag></header>
             {systemsError ? <Alert type="error" title={systemsError} action={<Button size="small" onClick={() => void refreshSystems()}>重试加载系统</Button>} /> : null}
-            {systems.length ? <>
+            {systemChoices.length ? <>
               <div className="chat-scope-fields">
                 <label>问答系统
                   <Select aria-label="问答系统" placeholder={runnableSystems.length > 1 ? '有多套系统，请选择一套' : '选择我的系统'}
                     value={activeSystemId} disabled={submitting || !!pending}
-                    options={systems.map(item => ({ value: item.system_id, label: runnableVersions(item).length ? item.draft.name : `${item.draft.name}（无可用发布版本）`, disabled: !runnableVersions(item).length }))}
+                    options={systemChoices}
                     onChange={pickSystem} />
                 </label>
                 <label>系统版本
@@ -433,7 +479,7 @@ export default function ChatView() {
               {selectedDoc?.snapshot.configuration_errors?.length ? <p className="chat-scope-note">这个版本尚不可运行，请到<Link to="/systems">我的系统</Link>完成配置后重新选择。</p> : null}
               {noRunnableConfig ? <p className="chat-scope-note">没有可运行的已发布版本。<Link to="/systems">去我的系统配置</Link></p> : null}
               {runnableSystems.length > 1 && !activeSystemId ? <p className="chat-scope-note">有多套可运行系统，请先选择一套再提问。</p> : null}
-            </> : !systemsError ? <p className="chat-scope-note">还没有可选择的系统。<Link to="/systems">去我的系统配置</Link></p> : null}
+            </> : !systemsError ? <p className="chat-scope-note">{admin ? <>还没有可选择的系统。<Link to="/systems">去我的系统配置</Link></> : '暂无可用的已发布系统，请联系管理员。'}</p> : null}
           </section> : null}
 
           <div className="chat-examples" aria-label="示例问题">
@@ -495,7 +541,7 @@ export default function ChatView() {
       {citationMessage ? <CitationPanel message={citationMessage} selection={citationSelection} /> : null}
     </Drawer> : null}
     <Drawer title="本轮运行" open={!!detailId} onClose={() => setDetailId(undefined)} size="min(960px, 100vw)">
-      {detailError ? <Alert type="error" title={detailError} /> : detail ? <RunDetailPanel detail={detail} /> : <Skeleton active />}
+      {detailError ? <Alert type="error" title={detailError} /> : detail ? <RunDetailPanel detail={detail} /> : summary ? <MemberRunPanel detail={summary} /> : <Skeleton active />}
     </Drawer>
     <Modal title="重命名会话" open={!!editing} confirmLoading={renameBusy} onCancel={() => setEditing(undefined)} okButtonProps={{ disabled: !title.trim() }} onOk={async () => {
       if (!editing) return
@@ -508,6 +554,6 @@ export default function ChatView() {
       setDeleteBusy(true)
       try { await deleteConversation(deleting.conversation_id); setDeleting(undefined); await refreshList(); if (deleting.conversation_id === conversationId) navigate('/chat') }
       catch (e) { setError(errorText(e)); setDeleting(undefined) } finally { setDeleteBusy(false) }
-    }}><p>会话和消息将被删除，关联的运行记录仍保留在运行历史中。</p>{deleting?.active_run_id ? <Alert type="warning" title="这个会话仍在运行，请先停止再删除。" /> : null}</Modal>
+    }}><p>{admin ? '会话和消息将被删除，关联的运行记录仍保留在运行历史中。' : '会话和消息将被删除。'}</p>{deleting?.active_run_id ? <Alert type="warning" title="这个会话仍在运行，请先停止再删除。" /> : null}</Modal>
   </main>
 }

@@ -1,6 +1,6 @@
 """Deleting a composition must preserve independent histories and shared sources."""
 import pytest
-from fastapi.testclient import TestClient
+from fixture_http import AdminClient as TestClient
 
 from backend.app import app
 from src.runtime.context import build_v0_run_context
