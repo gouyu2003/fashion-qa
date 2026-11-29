@@ -15,6 +15,7 @@ export interface DocumentLocation {
 
 export interface FabricCardData extends DocumentLocation {
   key: string
+  citationIndex?: number
   code: string
   name: string
   color?: string
@@ -154,7 +155,7 @@ function mergeFabric(target: FabricCardData, next: FabricCardData): FabricCardDa
 export function collectFabricCards(evidence: Array<Partial<SupportingEvidence>> | undefined): FabricCardData[] {
   if (!evidence?.length) return []
   const cards = new Map<string, FabricCardData>()
-  for (const item of evidence) {
+  for (const [citationIndex, item] of evidence.entries()) {
     const text = item.text ?? ''
     const location: DocumentLocation = {
       sourceTitle: item.source_title ?? item.filename ?? '未标注来源',
@@ -168,7 +169,7 @@ export function collectFabricCards(evidence: Array<Partial<SupportingEvidence>> 
     const parsed = parseFabric(text, location)
     if (!parsed) continue
     const existing = cards.get(parsed.key)
-    cards.set(parsed.key, existing ? mergeFabric(existing, parsed) : parsed)
+    cards.set(parsed.key, existing ? mergeFabric(existing, parsed) : { ...parsed, citationIndex })
   }
   return [...cards.values()]
 }

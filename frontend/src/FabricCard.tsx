@@ -1,5 +1,5 @@
-import { CircleCheck, Clock, Hand } from 'lucide-react'
-import type { CSSProperties } from 'react'
+import { ArrowRight, ArrowUpRight, CircleCheck, Clock, Hand } from 'lucide-react'
+import type { CSSProperties, ReactNode } from 'react'
 import { CARE_LABELS } from './evidenceFacts'
 import type { CareStatus, FabricCardData } from './evidenceFacts'
 import './fabricCard.css'
@@ -17,6 +17,15 @@ const SWATCHES: Record<string, string> = {
   '嫩绿色': '#C9D9B4',
   '暖黄色': '#EBD08A',
   '浅蓝色': '#C7D9E4',
+  '炭蓝': '#394755',
+  '浅紫': '#C3B6D3',
+  '巧克力棕': '#725449',
+  '白鹭色': '#F4F1E7',
+  '白色系': '#FFFFFF',
+  '紫水晶': '#9376AA',
+  '宝蓝': '#375786',
+  '烟熏梅子': '#765969',
+  '象牙白': '#F3EAD6',
 }
 
 const CARE_ICON: Record<CareStatus, typeof CircleCheck> = {
@@ -30,6 +39,17 @@ function careDetail(care?: string) {
   return care.replace(/^[。；;,\s]+/, '').trim()
 }
 
+function swatchFor(color?: string) {
+  if (!color) return undefined
+  return SWATCHES[color] ?? Object.entries(SWATCHES).find(([name]) => color.startsWith(name))?.[1]
+}
+
+function SwatchChip({ color }: { color?: string }) {
+  const swatch = swatchFor(color)
+  return <span className={`fabric-swatch-chip${swatch ? '' : ' is-placeholder'}`} aria-hidden="true"
+    style={swatch ? { backgroundColor: swatch } : undefined} />
+}
+
 function LocationLine({ card }: { card: FabricCardData }) {
   const parts = [
     card.filename ?? card.sourceTitle,
@@ -41,11 +61,25 @@ function LocationLine({ card }: { card: FabricCardData }) {
   return <small className="fabric-source">{parts.join(' · ')}</small>
 }
 
-export function FabricCard({ card }: { card: FabricCardData }) {
-  const swatch = card.color ? SWATCHES[card.color] : undefined
+function OriginalButton({ card, onOriginal }: { card: FabricCardData; onOriginal: (index: number) => void }) {
+  const index = card.citationIndex
+  if (index === undefined) return null
+  return <button type="button" className="fabric-link" aria-label={`查看原文：${card.code}`} onClick={() => onOriginal(index)}>
+    查看原文 <ArrowUpRight size={13} aria-hidden="true" />
+  </button>
+}
+
+export function FabricCard({ card, compact, selected, onOriginal }: {
+  card: FabricCardData
+  compact?: boolean
+  selected?: boolean
+  onOriginal?: (index: number) => void
+}) {
+  const swatch = swatchFor(card.color)
   const CareIcon = CARE_ICON[card.careStatus]
   return (
-    <article className="fabric-card" aria-label={`面料 ${card.code}`}>
+    <article className={`fabric-card${compact ? ' fabric-card--compact' : ''}`} aria-label={`面料 ${card.code}`}
+      data-fabric-selected={selected || undefined} tabIndex={compact ? -1 : undefined}>
       <div className={`fabric-swatch${swatch ? '' : ' is-placeholder'}`}
         style={swatch ? { '--fabric-swatch': swatch } as CSSProperties : undefined}>
         <div className="fabric-swatch-badges">
@@ -75,14 +109,16 @@ export function FabricCard({ card }: { card: FabricCardData }) {
           <span>{careDetail(card.care)}</span>
         </div>
         <LocationLine card={card} />
+        {onOriginal ? <OriginalButton card={card} onOriginal={onOriginal} /> : null}
       </div>
     </article>
   )
 }
 
-export default function FabricComparison({ cards, title = '面料对比' }: {
+export default function FabricComparison({ cards, title = '面料对比', onOriginal }: {
   cards: FabricCardData[]
   title?: string
+  onOriginal?: (index: number) => void
 }) {
   if (!cards.length) return null
   return (
@@ -92,8 +128,82 @@ export default function FabricComparison({ cards, title = '面料对比' }: {
         <span>{cards.length} 张 · 摘自资料原文</span>
       </header>
       <div className="fabric-grid" data-count={Math.min(cards.length, 3)}>
-        {cards.map((card) => <FabricCard card={card} key={card.key} />)}
+        {cards.map((card) => <FabricCard card={card} onOriginal={onOriginal} key={card.key} />)}
       </div>
     </section>
   )
+}
+
+export function FabricSummaryStrip({ cards, onOpen }: {
+  cards: FabricCardData[]
+  onOpen: (trigger: HTMLButtonElement, cardKey?: string) => void
+}) {
+  return <section className="fabric-summary" aria-label={`面料对比速览 · ${cards.length} 款`}>
+    <header>
+      <strong>面料对比 <span>· {cards.length} 款</span></strong>
+      <button type="button" className="fabric-link" onClick={event => onOpen(event.currentTarget)}>
+        在侧边栏对比 <ArrowRight size={14} aria-hidden="true" />
+      </button>
+    </header>
+    <div className="fabric-summary-grid">
+      {cards.slice(0, 3).map(card => <button type="button" key={card.key} aria-label={`对比面料 ${card.code} ${card.name}`}
+        onClick={event => onOpen(event.currentTarget, card.key)}>
+        <SwatchChip color={card.color} />
+        <span className="fabric-summary-text">
+          <span><b>{card.code}</b> {card.name}</span>
+          <small>{[card.weight, card.composition].filter(Boolean).join(' · ') || '规格未记录'}</small>
+        </span>
+        <span className={`fabric-care-label is-${card.careStatus}`}>{careLabel(card)}</span>
+      </button>)}
+    </div>
+  </section>
+}
+
+function careLabel(card: FabricCardData) {
+  return card.careStatus === 'pending' ? '待核实' : CARE_LABELS[card.careStatus]
+}
+
+const MATRIX_ROWS: { label: string; value: (card: FabricCardData) => ReactNode }[] = [
+  { label: '成分', value: card => card.composition },
+  { label: '克重', value: card => card.weight },
+  { label: '门幅', value: card => card.width },
+  { label: '手感与透感', value: card => [card.handfeel, card.sheerness].filter(Boolean).join(' · ') || undefined },
+  { label: '洗护条件', value: card => <>
+    <span className={`fabric-care-label is-${card.careStatus}`}>{careLabel(card)}</span>
+    <div>{careDetail(card.care)}</div>
+  </> },
+  { label: '出处', value: card => <LocationLine card={card} /> },
+]
+
+export function FabricMatrix({ cards, selected, onSelect, onOriginal }: {
+  cards: FabricCardData[]
+  selected?: string
+  onSelect: (key: string) => void
+  onOriginal: (index: number) => void
+}) {
+  return <div className="fabric-matrix-scroll" role="region" aria-label="面料对比表，可横向滚动" tabIndex={0}>
+    <table className="fabric-matrix" aria-label="面料对比表">
+      <thead><tr>
+        <th scope="col">面料</th>
+        {cards.map(card => <th scope="col" key={card.key} className={card.key === selected ? 'is-selected' : undefined}>
+          <button type="button" onClick={() => onSelect(card.key)} aria-pressed={card.key === selected}
+            data-fabric-selected={card.key === selected || undefined}>
+            <span><SwatchChip color={card.color} /> <b>{card.code}</b></span>
+            <strong>{card.name}</strong>
+            {card.color ? <small>{card.color}</small> : null}
+            {card.simulated ? <small>模拟数据</small> : null}
+          </button>
+        </th>)}
+      </tr></thead>
+      <tbody>
+        {MATRIX_ROWS.map(row => <tr key={row.label}>
+          <th scope="row">{row.label}</th>
+          {cards.map(card => <td key={card.key} className={card.key === selected ? 'is-selected' : undefined}>
+            {row.value(card) ?? '未记录'}
+            {row.label === '出处' ? <OriginalButton card={card} onOriginal={onOriginal} /> : null}
+          </td>)}
+        </tr>)}
+      </tbody>
+    </table>
+  </div>
 }

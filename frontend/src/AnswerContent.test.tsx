@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import AnswerContent from './AnswerContent'
 
 afterEach(cleanup)
@@ -7,7 +7,7 @@ afterEach(cleanup)
 it('renders a general reply without presenting it as a verification failure', () => {
   render(<AnswerContent result={{ answer: '你好！', verified: false, verification_applicable: false,
     response_parts: [{ kind: 'general', content: '你好！' }] }} />)
-  expect(screen.getByText('通用回答')).toBeInTheDocument()
+  expect(screen.getByText('通用回答')).toHaveClass('answer-status', 'answer-status--default')
   expect(screen.getByText('你好！')).toBeInTheDocument()
   expect(screen.queryByText('验证未通过')).not.toBeInTheDocument()
   expect(screen.queryByText('验证通过')).not.toBeInTheDocument()
@@ -47,4 +47,19 @@ it('presents clarification as a pending question', () => {
     chat_context: { intent: 'clarification' } }} />)
   expect(screen.getByText('等待补充信息')).toBeInTheDocument()
   expect(screen.queryByText('通用回答')).not.toBeInTheDocument()
+})
+
+it('renders compact source pills and sends the same evidence index for pills and inline citations', () => {
+  const select = vi.fn()
+  render(<AnswerContent result={{ verified: true, answer: '参考该面料卡 [1] 与代码 `[1]`。',
+    supporting_evidence: [{ sq_id: 'sq_1', source_title: '面料卡', filename: '面料卡.md', text: '克重为 125 g/m²' }],
+  }} onCitationSelect={select} activeCitation={0} />)
+  expect(screen.getByText('验证通过')).toHaveClass('answer-status--success')
+  const sources = within(screen.getByRole('region', { name: '本轮来源' }))
+  const pill = sources.getByRole('button', { name: '跳转到来源 1：面料卡.md', current: true })
+  const marker = screen.getByRole('button', { name: '引用 1：面料卡.md' })
+  expect(marker.closest('sup')).toHaveClass('answer-citation-marker')
+  fireEvent.click(pill)
+  fireEvent.click(marker)
+  expect(select.mock.calls).toEqual([[0, pill], [0, marker]])
 })

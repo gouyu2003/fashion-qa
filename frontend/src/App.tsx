@@ -91,7 +91,7 @@ const RAIL_TOOLTIP_PROPS = {
     root: { maxWidth: 360 },
     container: {
       background: 'var(--ink)',
-      color: '#fff',
+      color: 'var(--panel)',
       borderRadius: 999,
       boxShadow: 'none',
       padding: '6px 14px',

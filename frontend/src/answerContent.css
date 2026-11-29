@@ -1,8 +1,12 @@
 .answer-part + .answer-part { margin-top: 24px; }
 .answer-part-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
-.answer-part-heading .ant-tag { margin: 0; }
 .answer-content { overflow-wrap: anywhere; }
-.answer-content > .ant-tag { margin-bottom: 10px; }
+.answer-status { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.answer-status > span { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.answer-status--success { color: var(--success); }
+.answer-status--warning { color: var(--warning); }
+.answer-status--blue { color: var(--accent-ink); }
+.answer-content > .answer-status { margin-bottom: 8px; }
 .answer-content pre { overflow-x: auto; padding: 16px; background: var(--subtle); border-radius: 10px; }
 .answer-content table { display: block; overflow-x: auto; border-collapse: collapse; max-width: 100%; }
 .answer-content td, .answer-content th { border: 1px solid var(--line); padding: 8px 12px; text-align: left; }
@@ -19,55 +23,42 @@
 .chat-workspace .answer-content blockquote { border-left: 2px solid var(--line-strong); margin-left: 0; padding-left: 14px; color: var(--muted); }
 .chat-workspace .answer-content pre { background: var(--subtle); }
 
-.answer-sources { margin-bottom: 14px; min-width: 0; }
-.answer-sources-label { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 12px; font-weight: 650; }
-.answer-sources-label span { color: var(--muted); font-weight: 400; }
-.answer-sources-strip {
+.answer-sources { min-width: 0; }
+.answer-source-pills {
   display: flex;
-  gap: 7px;
+  gap: 6px;
   list-style: none;
   margin: 0;
-  padding: 5px 2px 7px;
+  padding: 4px;
   overflow-x: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
 }
-.answer-sources-strip li { flex: 0 0 clamp(148px, 17vw, 207px); display: flex; }
-.answer-sources-strip button {
-  min-width: 0;
-  width: 100%;
-  min-height: 49px;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+.answer-source-pills li { flex: 0 0 auto; max-width: min(212px, 80%); min-width: 0; }
+.answer-source-pills button {
+  display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 8px;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0 9px;
   border: 1px solid var(--line);
-  border-radius: 9px;
-  text-align: left;
-  color: var(--ink);
+  border-radius: 999px;
+  color: var(--muted);
   background: var(--subtle);
   cursor: pointer;
 }
-.answer-sources-strip button:hover,
-.answer-sources-strip button[aria-current='true'] { color: var(--accent-ink); background: var(--primary-soft); border-color: var(--accent); }
-.answer-sources-strip button > svg { color: var(--accent); }
+.answer-source-pills button:hover,
+.answer-source-pills button[aria-current='true'] { color: var(--accent-ink); background: var(--primary-soft); border-color: var(--line-strong); }
 .answer-source-number {
-  padding: 2px 4px;
   color: var(--accent-ink);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  font: 600 10px/1.5 var(--font-mono);
+  font: 650 11px/1 var(--font-mono);
 }
 .answer-source-title {
-  display: -webkit-box;
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  font-size: 12px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
 }
 .answer-citation-marker { margin-inline: 2px; vertical-align: super; line-height: 0; }
 .answer-citation-marker button {
@@ -76,15 +67,13 @@
   min-width: 18px;
   height: 18px;
   padding: 0 3px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
+  border: 0;
+  border-radius: 999px;
   color: var(--accent-ink);
   background: var(--primary-soft);
   cursor: pointer;
   font: 650 11px/1 var(--font-ui);
 }
-.answer-citation-marker button:hover { background: var(--selection); border-color: var(--accent); }
+.answer-citation-marker button:hover { background: var(--selection); }
 .answer-citation-index { color: var(--muted); font-size: 12px; line-height: 2; }
 .answer-citation-index .answer-citation-marker { vertical-align: baseline; }
-
-.chat-workspace .answer-content .ant-tag-blue { background: var(--subtle); border-color: var(--line); color: var(--accent-ink); }

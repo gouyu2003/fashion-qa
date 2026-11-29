@@ -4,12 +4,15 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { Alert, Button, Drawer, Dropdown, Input, Modal, Select, Skeleton, Tag } from 'antd'
 import type { TextAreaRef } from 'antd/es/input/TextArea'
 import { DeleteOutlined, EditOutlined, EllipsisOutlined, PlusOutlined } from '@ant-design/icons'
-import { ArrowUp, ArrowUpRight, BookOpen, FileText, Layers, PanelLeft, Square } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, BookOpen, Check, Copy, FileText, Layers, Moon, PanelLeft, Pencil, Square, Sun } from 'lucide-react'
 import AnswerContent from './AnswerContent'
 import CitationPanel, { citationPanelId } from './CitationPanel'
+import type { CitationSelection } from './CitationPanel'
 import CitationResizeHandle from './CitationResizeHandle'
-import FabricComparison from './FabricCard'
+import { FabricSummaryStrip } from './FabricCard'
 import { collectFabricCards, documentKind } from './evidenceFacts'
+import { copyText } from './copyText'
+import { useTheme } from './ThemeProvider'
 import { cancelBackgroundRun, followBackgroundRun, getManagedSystems, getRunDetail } from './api'
 import { RunDetailPanel } from './HistoryView'
 import EvidenceLocation from './EvidenceLocation'
@@ -119,36 +122,78 @@ function demoFollowUps(messages: ChatMessage[], answer: ChatMessage | undefined)
   return []
 }
 
-function MessageBody({ message, onDetail, onCitations, citationsOpen, activeCitation, followUps, onFollowUp }: {
+function ThemeSwitch() {
+  const { isDark, toggleTheme } = useTheme()
+  const Icon = isDark ? Moon : Sun
+  const Hint = isDark ? Sun : Moon
+  return <button type="button" className="chat-theme-switch" role="switch" aria-checked={isDark}
+    aria-label="切换深浅色主题" title={isDark ? '切换到暖米浅色' : '切换到深色'} onClick={toggleTheme}>
+    <span className="chat-theme-track">
+      <Hint className="chat-theme-hint" size={11} strokeWidth={1.6} aria-hidden="true" />
+      <span className="chat-theme-thumb"><Icon size={12} strokeWidth={1.65} aria-hidden="true" /></span>
+    </span>
+  </button>
+}
+
+function MessageCopy({ content, user }: { content: string; user?: boolean }) {
+  const [feedback, setFeedback] = useState('')
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const Icon = feedback === '已复制' ? Check : Copy
+  const label = user ? '复制消息' : '复制回答'
+  return <>
+    <Button type="text" size="small" className="chat-answer-action" title={label} aria-label={label}
+      disabled={!content} icon={<Icon size={14} aria-hidden="true" />} onClick={async () => {
+        try { await copyText(content); setFeedback('已复制') }
+        catch { setFeedback('复制失败') }
+        window.clearTimeout(timer.current)
+        timer.current = window.setTimeout(() => setFeedback(''), 1600)
+      }}>{user ? null : feedback || label}</Button>
+    <span className="chat-copy-status" role="status">{feedback}</span>
+  </>
+}
+
+function MessageBody({ message, onDetail, onWorkbench, selection, followUps, onFollowUp, editDisabled }: {
   message: ChatMessage
   onDetail: (id: string) => void
-  onCitations: (message: ChatMessage, trigger: HTMLElement, index?: number) => void
-  citationsOpen: boolean
-  activeCitation?: number
+  onWorkbench: (message: ChatMessage, trigger: HTMLElement, selection: CitationSelection) => void
+  selection?: CitationSelection
   followUps: { title: string; question: string }[]
   onFollowUp: (text: string) => void
+  editDisabled: boolean
 }) {
-  const cards = message.result?.verified === true ? collectFabricCards(message.result.supporting_evidence) : []
+  const evidence = message.result?.supporting_evidence
+  const cards = useMemo(() => message.status === 'completed' ? collectFabricCards(evidence) : [], [evidence, message.status])
   const citationCount = message.result?.supporting_evidence?.length ?? 0
+  const isUser = message.role === 'user'
+  const answer = message.content || message.result.response_parts?.map(part => part.content).join('\n\n') || message.result.answer || ''
+  const openCitations = (trigger: HTMLElement, index?: number) => onWorkbench(message, trigger, { tab: 'citations', index })
+  const openFabrics = (trigger: HTMLElement, cardKey?: string) => onWorkbench(message, trigger, { tab: 'fabrics', cardKey })
+  const citationsOpen = selection?.tab === 'citations'
+  const fabricsOpen = selection?.tab === 'fabrics'
+
   return <article className={`chat-message chat-message--${message.role}`} aria-label={`${message.role === 'user' ? '你' : '助手'}第 ${message.turn_index} 轮`}>
-    <div className="chat-message-label">{message.role === 'user' ? '你' : '服装企划助手'}</div>
     <div className="chat-message-content">
-      {message.role === 'user' ? <p className="chat-user-text">{message.content}</p> : <>
-        {message.content || citationCount > 0 ? <AnswerContent result={message.result} content={message.content} intent={message.context.intent}
+      {isUser ? <p className="chat-user-text">{message.content}</p> : <>
+        {answer || citationCount > 0 ? <AnswerContent result={message.result} content={answer} intent={message.context.intent}
             showStatus={message.status === 'completed' || !!message.result.response_parts?.length}
-            onCitationSelect={(index, trigger) => onCitations(message, trigger, index)} activeCitation={activeCitation} />
+            onCitationSelect={(index, trigger) => openCitations(trigger, index)} activeCitation={citationsOpen ? selection?.index : undefined} />
           : <p className="chat-muted">{message.status === 'running' ? '正在拆解问题并核对资料…' : message.error || '本轮未生成回答。'}</p>}
-        {message.status === 'completed' && cards.length ? <FabricComparison cards={cards} /> : null}
+        {cards.length ? <FabricSummaryStrip cards={cards} onOpen={openFabrics} /> : null}
         {message.error && message.content ? <Alert type="error" title={message.error} /> : null}
         <div className="chat-answer-actions">
           {message.status !== 'completed' ? <Tag>{statusLabel[message.status]}</Tag> : null}
-          <Button type="text" size="small" className="chat-answer-action" onClick={event => onCitations(message, event.currentTarget)}
+          <MessageCopy content={answer} />
+          <Button type="text" size="small" className="chat-answer-action" onClick={event => openCitations(event.currentTarget)}
             aria-expanded={citationsOpen} aria-controls={citationsOpen ? citationPanelId : undefined} disabled={!citationCount}>
             <span>查看引用</span>{citationCount ? <span className="chat-action-count">{citationCount}</span> : null}
           </Button>
           <Button type="text" size="small" className="chat-answer-action" onClick={() => onDetail(message.run_id)}>
             本轮运行
           </Button>
+          {cards.length ? <Button type="text" size="small" className="chat-answer-action"
+            onClick={event => openFabrics(event.currentTarget)} aria-expanded={fabricsOpen}
+            aria-controls={fabricsOpen ? citationPanelId : undefined}>面料对比 ({cards.length})</Button> : null}
         </div>
         {followUps.length ? <section className="chat-followups" aria-label="下一步追问">
           <h3>下一步追问</h3>
@@ -158,6 +203,11 @@ function MessageBody({ message, onDetail, onCitations, citationsOpen, activeCita
         </section> : null}
       </>}
     </div>
+    {isUser ? <div className="chat-user-actions">
+      <MessageCopy content={message.content} user />
+      <Button type="text" size="small" className="chat-answer-action" title="编辑重发" aria-label="编辑重发"
+        disabled={editDisabled} icon={<Pencil size={14} aria-hidden="true" />} onClick={() => onFollowUp(message.content)} />
+    </div> : null}
   </article>
 }
 
@@ -188,7 +238,7 @@ export default function ChatView() {
   const [connection, setConnection] = useState('')
   const [stopping, setStopping] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [citationSelection, setCitationSelection] = useState<{ messageId: string; index?: number }>()
+  const [citationSelection, setCitationSelection] = useState<CitationSelection & { messageId: string }>()
   const [preferredCitationWidth, setPreferredCitationWidth] = useState<number>()
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth)
   const [editing, setEditing] = useState<Conversation>()
@@ -205,19 +255,25 @@ export default function ChatView() {
   const composer = useRef<TextAreaRef>(null)
   const followBottom = useRef(true)
   const readingPosition = useRef(0)
+  const readingRestore = useRef<number>(undefined)
   const citationTrigger = useRef<HTMLElement>(null)
   const desktopSidebar = useDesktopColumn('(min-width: 1025px)')
   const inlineCitations = useDesktopColumn('(min-width: 1280px)')
   const citationMessage = messages.find(message => message.message_id === citationSelection?.messageId)
+  const selectedEvidence = citationMessage?.result.supporting_evidence
+  const citationCards = useMemo(() => collectFabricCards(selectedEvidence), [selectedEvidence])
   const maxCitationWidth = Math.max(MIN_CITATION_WIDTH, Math.min(MAX_CITATION_WIDTH, Math.floor(viewportWidth * (inlineCitations ? 0.45 : 0.55))))
-  const defaultCitationWidth = inlineCitations ? Math.min(342, Math.round(viewportWidth * 0.22)) : 420
+  const defaultCitationWidth = inlineCitations ? Math.min(420, Math.max(360, Math.round(viewportWidth * 0.26))) : 420
   const clampCitationWidth = (width: number) => Math.max(MIN_CITATION_WIDTH, Math.min(maxCitationWidth, width))
   const citationWidth = clampCitationWidth(preferredCitationWidth ?? defaultCitationWidth)
 
   useEffect(() => {
     const update = () => setViewportWidth(window.innerWidth)
     window.addEventListener('resize', update)
-    return () => window.removeEventListener('resize', update)
+    return () => {
+      window.removeEventListener('resize', update)
+      if (readingRestore.current !== undefined) cancelAnimationFrame(readingRestore.current)
+    }
   }, [])
 
   const refreshList = useCallback(async (signal?: AbortSignal) => {
@@ -388,19 +444,24 @@ export default function ChatView() {
 
   function fillExample(text: string) {
     updateQuestion(text)
-    composer.current?.focus()
+    composer.current?.focus({ cursor: 'end' })
   }
 
-  function openCitations(message: ChatMessage, trigger: HTMLElement, index?: number) {
-    readingPosition.current = scroller.current?.scrollTop ?? 0
+  function openWorkbench(message: ChatMessage, trigger: HTMLElement, next: CitationSelection) {
+    if (readingRestore.current !== undefined) {
+      cancelAnimationFrame(readingRestore.current)
+      readingRestore.current = undefined
+    }
+    if (!citationMessage) readingPosition.current = scroller.current?.scrollTop ?? 0
     citationTrigger.current = trigger
-    setCitationSelection({ messageId: message.message_id, index })
+    setCitationSelection({ ...next, messageId: message.message_id, focus: true })
   }
 
   function closeCitations() {
     setCitationSelection(undefined)
     const top = readingPosition.current
-    requestAnimationFrame(() => {
+    readingRestore.current = requestAnimationFrame(() => {
+      readingRestore.current = undefined
       if (scroller.current) scroller.current.scrollTop = top
       citationTrigger.current?.focus({ preventScroll: true })
     })
@@ -449,8 +510,13 @@ export default function ChatView() {
     controls={inlineCitations ? citationSidebarId : citationPanelId}
     onResize={width => setPreferredCitationWidth(clampCitationWidth(Math.round(width)))} />
 
+  const workbench = citationMessage && citationSelection ? <CitationPanel key={citationMessage.message_id}
+    evidence={selectedEvidence ?? []} cards={citationCards} selection={citationSelection}
+    onSelect={next => setCitationSelection({ ...next, messageId: citationMessage.message_id })}
+    onClose={inlineCitations ? closeCitations : undefined} /> : null
+
   return <main className="chat-workspace" aria-label="服装企划问答"
-    style={inlineCitations ? { '--chat-citation-width': `${citationWidth}px` } as CSSProperties : undefined}>
+    style={inlineCitations && workbench ? { '--chat-citation-width': `${citationWidth}px` } as CSSProperties : undefined}>
     <aside className="chat-sidebar">{sidebar}</aside>
     <section className="chat-main">
       <header className="chat-header">
@@ -471,6 +537,7 @@ export default function ChatView() {
             </div>
           </details>
         </div>
+        <ThemeSwitch />
       </header>
 
       <div className="chat-messages" ref={scroller} onScroll={() => {
@@ -517,9 +584,9 @@ export default function ChatView() {
             </div>
           </div>
         </div> : <div className="chat-message-list">{messages.map(message => <MessageBody message={message} key={message.message_id}
-          onDetail={setDetailId} onCitations={openCitations} citationsOpen={citationMessage?.message_id === message.message_id}
-          activeCitation={citationMessage?.message_id === message.message_id ? citationSelection?.index : undefined}
-          followUps={message === latestMessage ? followUps : []} onFollowUp={fillExample} />)}</div>}
+          onDetail={setDetailId} onWorkbench={openWorkbench}
+          selection={citationMessage?.message_id === message.message_id ? citationSelection : undefined}
+          followUps={message === latestMessage ? followUps : []} onFollowUp={fillExample} editDisabled={composerDisabled} />)}</div>}
       </div>
 
       <div className="chat-composer-area">
@@ -547,24 +614,18 @@ export default function ChatView() {
       </div>
     </section>
 
-    {inlineCitations ? <aside id={citationSidebarId} className="chat-citations" aria-label="引用侧栏">
+    {inlineCitations && workbench ? <aside id={citationSidebarId} className="chat-citations" aria-label="资料侧栏">
       {citationResizeHandle}
-      {citationMessage ? <CitationPanel message={citationMessage} onClose={closeCitations} selection={citationSelection} />
-        : <div className="chat-citations-placeholder">
-          <h2>证据原文</h2>
-          <div>
-            <BookOpen size={24} strokeWidth={1.5} aria-hidden="true" />
-            <p>点击回答中的来源卡片或引用编号，查看对应的原文片段与行号。</p>
-          </div>
-        </div>}
+      {workbench}
     </aside> : null}
 
     <Drawer rootClassName="chat-rail-drawer" title="聊天会话" placement="left" open={sidebarOpen && !desktopSidebar} onClose={() => setSidebarOpen(false)} size="min(320px, 90vw)">{sidebar}</Drawer>
-    {!inlineCitations ? <Drawer rootClassName="chat-citation-drawer" title="证据原文" placement="right" open={!!citationMessage}
+    {!inlineCitations ? <Drawer rootClassName="chat-citation-drawer" title="资料工作台" placement="right" open={!!workbench}
       size={desktopSidebar ? citationWidth : 'min(420px, 100vw)'} onClose={closeCitations}
+      focusable={{ focusTriggerAfterClose: false }}
       styles={desktopSidebar ? { wrapper: { transitionProperty: 'transform' } } : undefined}>
-      {desktopSidebar && citationMessage ? citationResizeHandle : null}
-      {citationMessage ? <CitationPanel message={citationMessage} selection={citationSelection} /> : null}
+      {desktopSidebar && workbench ? citationResizeHandle : null}
+      {workbench}
     </Drawer> : null}
     <Drawer title="本轮运行" open={!!detailId} onClose={() => setDetailId(undefined)} size="min(960px, 100vw)">
       {detailError ? <Alert type="error" title={detailError} /> : detail ? <RunDetailPanel detail={detail} /> : summary ? <MemberRunPanel detail={summary} /> : <Skeleton active />}

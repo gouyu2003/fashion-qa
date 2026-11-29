@@ -34,11 +34,44 @@
   --validator: var(--warning);
   --expert: var(--muted);
   --shadow-soft: 0 12px 28px rgba(62, 43, 28, 0.08);
+  --theme-track: #e4ded4;
+  --theme-thumb: #ffffff;
+  --chat-welcome-tint: #ede3d6;
   --sidebar-width: 60px;
   --panel-radius: 12px;
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
   --font-editorial: "Noto Serif SC", "Songti SC", SimSun, "STSong", Georgia, serif;
   --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #131314;
+  --sidebar: #1b1c1e;
+  --panel: #1e1f22;
+  --subtle: #26272b;
+  --primary-soft: #282a2c;
+  --primary-hover: #f2d6b1;
+  --selection: #353028;
+  --ink: #e3e3e3;
+  --muted: #9aa0a6;
+  --line: #2c2e33;
+  --line-strong: #3d4047;
+  --accent: #c9a77c;
+  --accent-ink: #e2c59f;
+  --success: #8bd199;
+  --success-soft: #1d2b20;
+  --success-line: #2c4531;
+  --warning: #e5b567;
+  --warning-soft: #2d2518;
+  --warning-line: #493a22;
+  --danger: #f2a597;
+  --danger-soft: #37221e;
+  --danger-line: #62382e;
+  --shadow-soft: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --theme-track: var(--line);
+  --theme-thumb: #e6e4df;
+  --chat-welcome-tint: #24211f;
 }
 
 .knowledge-workspace {

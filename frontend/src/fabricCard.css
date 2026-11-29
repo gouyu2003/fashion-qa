@@ -32,27 +32,27 @@
   min-height: 100px;
   padding: 9px;
   border-bottom: 1px solid var(--line);
-  background-color: var(--fabric-swatch, #eae4da);
+  background-color: var(--fabric-swatch, var(--selection));
   background-image:
     linear-gradient(145deg, #ffffff33, #382b1e0d),
     repeating-linear-gradient(0deg, #ffffff35 0 1px, transparent 1px 3px),
     repeating-linear-gradient(90deg, #34281c1f 0 1px, transparent 1px 3px);
 }
 .fabric-swatch.is-placeholder {
-  background-image: repeating-linear-gradient(135deg, #6e6a6314 0 1px, transparent 1px 6px);
+  background-image: repeating-linear-gradient(135deg, var(--line-strong) 0 1px, transparent 1px 6px);
 }
 .fabric-swatch-badges { display: flex; align-self: flex-end; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .fabric-code, .fabric-simulated, .fabric-swatch-label {
   padding: 2px 7px;
-  color: #3a2f25;
-  background: #fffaf3;
-  border: 1px solid #6e6a6329;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 6px;
   font-size: 10px;
   line-height: 1.5;
 }
 .fabric-code { font-family: var(--font-mono); font-weight: 700; letter-spacing: .02em; }
-.fabric-simulated { color: #684f35; background: #fbefdf; }
+.fabric-simulated { color: var(--accent-ink); background: var(--primary-soft); }
 .fabric-swatch-label { font-size: 11px; }
 .fabric-details { display: flex; flex: 1; flex-direction: column; gap: 11px; padding: 12px; overflow-wrap: anywhere; }
 .fabric-name { font: 600 19px/1.4 var(--font-editorial); }
@@ -76,5 +76,132 @@
 .fabric-care strong { display: flex; align-items: center; gap: 6px; }
 .fabric-care svg { flex: none; }
 .fabric-care.is-hand { background: var(--warning-soft); border-color: var(--warning-line); color: var(--warning); }
-.fabric-care.is-pending { background: #f6f3ee; border: 1px dashed #b9ae9d; color: #5a5044; }
+.fabric-care.is-pending { background: var(--subtle); border: 1px dashed var(--line-strong); color: var(--muted); }
 .fabric-source { color: var(--muted); font-size: 11px; line-height: 1.55; }
+
+.fabric-summary {
+  container: fabric-summary / inline-size;
+  padding: 7px 9px 9px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--subtle);
+}
+.fabric-summary > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; margin-bottom: 4px; padding-inline: 3px; }
+.fabric-summary > header strong { font-size: 13px; font-weight: 650; }
+.fabric-summary > header strong span { color: var(--muted); font-weight: 450; }
+.fabric-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  justify-content: flex-start;
+  gap: 4px;
+  min-height: 27px;
+  padding: 2px 5px;
+  color: var(--accent-ink);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.fabric-link:hover { background: var(--primary-soft); }
+.fabric-link svg { flex: none; }
+.fabric-summary-grid { display: grid; grid-template-columns: 1fr; gap: 6px; }
+@container fabric-summary (min-width: 390px) {
+  .fabric-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container fabric-summary (min-width: 604px) {
+  .fabric-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.fabric-summary-grid > button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 6px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+.fabric-summary-grid > button:hover { border-color: var(--accent); background: var(--primary-soft); }
+.fabric-swatch-chip {
+  display: inline-block;
+  flex: none;
+  width: 19px;
+  height: 19px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+}
+.fabric-swatch-chip.is-placeholder { background: repeating-linear-gradient(135deg, var(--line-strong) 0 1px, var(--subtle) 1px 5px); }
+.fabric-summary-text { min-width: 0; }
+.fabric-summary-text > :is(span, small) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.45; }
+.fabric-summary-text > span { font-size: 12px; }
+.fabric-summary-text b, .fabric-matrix b { font-family: var(--font-mono); }
+.fabric-summary-text small { color: var(--muted); font-size: 11px; }
+.fabric-care-label { display: inline-block; width: fit-content; padding: 1px 5px; border-radius: 999px; font-size: 11px; line-height: 1.6; white-space: nowrap; }
+.fabric-care-label.is-machine { color: var(--success); background: var(--success-soft); }
+.fabric-care-label.is-hand { color: var(--warning); background: var(--warning-soft); }
+.fabric-care-label.is-pending { color: var(--muted); background: var(--primary-soft); }
+
+.fabric-panel-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.fabric-panel-cards { display: grid; gap: 10px; }
+.fabric-card--compact .fabric-swatch { min-height: 44px; flex-direction: row-reverse; align-items: center; gap: 8px; padding: 6px 8px; }
+.fabric-card--compact .fabric-swatch-badges { align-self: center; }
+.fabric-card--compact .fabric-details { gap: 7px; padding: 9px 11px; }
+.fabric-card--compact .fabric-name { font-size: 16px; }
+.fabric-card[data-fabric-selected="true"] { border-color: var(--accent); }
+.fabric-matrix-scroll {
+  max-width: 100%;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.fabric-matrix { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; font-size: 12px; line-height: 1.55; }
+.fabric-matrix :is(th, td) {
+  min-width: 128px;
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--line);
+  border-inline-end: 1px solid var(--line);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.fabric-matrix tr > :last-child { border-inline-end: 0; }
+.fabric-matrix tbody tr:last-child > * { border-bottom: 0; }
+.fabric-matrix tr > th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 74px;
+  color: var(--muted);
+  background: var(--subtle);
+  white-space: nowrap;
+}
+.fabric-matrix thead th { background: var(--subtle); }
+.fabric-matrix .is-selected { background: var(--selection); }
+.fabric-matrix thead button {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 2px;
+  text-align: left;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+  scroll-margin-inline-start: 76px;
+}
+.fabric-matrix thead button:hover { color: var(--accent-ink); }
+.fabric-matrix thead button > span { display: flex; align-items: center; gap: 5px; }
+.fabric-matrix thead button > small { color: var(--muted); font-size: 11px; font-weight: 400; }
+.fabric-matrix .fabric-care-label { margin-bottom: 3px; }
+.fabric-matrix td .fabric-link { display: flex; margin: 3px 0 0 -4px; }
+.fabric-overview .ant-modal-body { max-height: 72dvh; overflow-y: auto; padding: 3px; }

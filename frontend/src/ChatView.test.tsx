@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatView from './ChatView'
+import ThemeProvider, { THEME_STORAGE_KEY } from './ThemeProvider'
 import { cancelBackgroundRun, followBackgroundRun, getManagedSystems } from './api'
 import { createConversation, getChatMessages, getConversation, listConversations, savePendingChat, sendChatMessage } from './chatApi'
 import type { ChatMessage, Conversation } from './chatApi'
@@ -41,6 +42,7 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  delete document.documentElement.dataset.theme
 })
 
 describe('continuous chat', () => {
@@ -131,22 +133,75 @@ describe('continuous chat', () => {
     expect(screen.getByRole('button', { name: /查看引用/ })).toBeDisabled()
   })
 
+  it('copies messages and fills the composer for editing without sending', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', new Proxy(navigator, {
+      get: (target, key) => key === 'clipboard' ? { writeText } : Reflect.get(target, key, target),
+    }))
+    vi.mocked(getChatMessages).mockResolvedValue({ items: [
+      { ...message('question', '比较适合通勤的面料。'), role: 'user', result: { verified: false } },
+      message('answer', '优先考虑棉混纺。'),
+    ] })
+    show('/chat/a')
+    await screen.findByText('优先考虑棉混纺。')
+    expect(screen.queryByText('服装企划助手')).not.toBeInTheDocument()
+    expect(screen.queryByText('你')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '复制消息' }))
+    fireEvent.click(screen.getByRole('button', { name: '复制回答' }))
+    await waitFor(() => expect(writeText.mock.calls).toEqual([['比较适合通勤的面料。'], ['优先考虑棉混纺。']]))
+    fireEvent.click(screen.getByRole('button', { name: '编辑重发' }))
+    const composer = screen.getByRole('textbox', { name: '聊天消息' })
+    expect(composer).toHaveFocus()
+    expect(composer).toHaveValue('比较适合通勤的面料。')
+    expect(sendChatMessage).not.toHaveBeenCalled()
+  })
+
+  it('toggles dark mode and restores the selected theme on remount', async () => {
+    const renderThemedChat = () => render(<ThemeProvider><MemoryRouter><ChatView /></MemoryRouter></ThemeProvider>)
+    const first = renderThemedChat()
+    await screen.findByText('已绑定 1 个知识源')
+    const toggle = screen.getByRole('switch', { name: '切换深浅色主题' })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    first.unmount()
+
+    renderThemedChat()
+    await screen.findByText('已绑定 1 个知识源')
+    const restored = screen.getByRole('switch', { name: '切换深浅色主题' })
+    expect(restored).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(restored)
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+  })
+
   it('resizes the desktop citations from the left edge and respects the viewport limits', async () => {
     const matchMedia = window.matchMedia
     vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ ...matchMedia(query), matches: true }))
     vi.stubGlobal('innerWidth', 1440)
-    const { container } = show()
-    await screen.findByText('已绑定 1 个知识源')
+    const reply = message('a', '只有证据，没有面料卡。')
+    reply.result.supporting_evidence = [{ sq_id: 'sq_1', text: '本馆借阅规则', source_title: '借阅规则' }]
+    vi.mocked(getChatMessages).mockResolvedValue({ items: [reply] })
+    const { container } = show('/chat/a')
+    await screen.findByText('只有证据，没有面料卡。')
+    expect(screen.queryByRole('complementary', { name: '资料侧栏' })).not.toBeInTheDocument()
+    const trigger = screen.getByRole('button', { name: /查看引用/ })
+    fireEvent.click(trigger)
+    expect(screen.getByRole('tab', { name: /证据原文 \(1\)$/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getAllByRole('tab')).toHaveLength(1)
     const handle = screen.getByRole('separator', { name: '调整引用面板宽度' })
     const workspace = container.querySelector('main')!
     const width = () => workspace.style.getPropertyValue('--chat-citation-width')
     Object.defineProperty(handle, 'setPointerCapture', { value: vi.fn() })
 
-    expect(width()).toBe('317px')
+    expect(width()).toBe('374px')
     fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 1000 })
     expect(handle.setPointerCapture).toHaveBeenCalledWith(1)
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 900 })
-    expect(width()).toBe('417px')
+    expect(width()).toBe('474px')
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 1600 })
     expect(width()).toBe('280px')
     fireEvent.pointerCancel(handle, { pointerId: 1 })
@@ -163,9 +218,13 @@ describe('continuous chat', () => {
     fireEvent(window, new Event('resize'))
     expect(width()).toBe('576px')
     expect(handle).toHaveAttribute('aria-valuenow', '576')
+    fireEvent.click(screen.getByRole('button', { name: '关闭资料工作台' }))
+    expect(screen.queryByRole('complementary', { name: '资料侧栏' })).not.toBeInTheDocument()
+    expect(width()).toBe('')
+    await waitFor(() => expect(trigger).toHaveFocus())
   })
 
-  it('opens saved citations with file, version, line numbers and fabric comparisons', async () => {
+  it('opens the fabric matrix, compact cards and modal, then jumps to the cited original', async () => {
     const fab001 = `# 模拟面料卡 FAB-001
 
 - **卡号** FAB-001
@@ -197,31 +256,50 @@ describe('continuous chat', () => {
     vi.mocked(getChatMessages).mockResolvedValue({ items: [assistant] })
     show('/chat/a')
     await screen.findByText(/两款府绸都可以做通勤衬衫/)
-    expect(screen.getByText('FAB-001')).toBeInTheDocument()
-    expect(screen.getByText('FAB-002')).toBeInTheDocument()
-    expect(screen.getByText('可机洗')).toBeInTheDocument()
-    expect(screen.getByText('仅手洗')).toBeInTheDocument()
+    const strip = within(screen.getByRole('region', { name: '面料对比速览 · 2 款' }))
+    expect(strip.getByText('FAB-001')).toBeInTheDocument()
+    expect(strip.getByText('可机洗')).toBeInTheDocument()
+    expect(strip.getByText('仅手洗')).toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: '面料对比表' })).not.toBeInTheDocument()
+    fireEvent.click(strip.getByRole('button', { name: /^对比面料 FAB-002/ }))
+    const drawer = within(await screen.findByRole('dialog', { name: '资料工作台' }))
+    const fabricTabName = /面料对比 \(2\)$/
+    const citationTabName = /证据原文 \(2\)$/
+    const fabrics = drawer.getByRole('tab', { name: fabricTabName })
+    const citations = drawer.getByRole('tab', { name: citationTabName })
+    expect(fabrics).toHaveAttribute('aria-selected', 'true')
+    const table = within(drawer.getByRole('table', { name: '面料对比表' }))
+    expect(table.getByText('65% 棉、35% 聚酯纤维')).toBeInTheDocument()
+    expect(table.getByRole('button', { name: /FAB-002/, pressed: true })).toBeInTheDocument()
+    expect(table.getByRole('rowheader', { name: '门幅' })).toBeInTheDocument()
+    fireEvent.click(drawer.getByRole('radio', { name: '卡片' }))
+    expect(drawer.getByRole('article', { name: '面料 FAB-002' })).toHaveClass('fabric-card--compact')
+    fireEvent.click(drawer.getByRole('button', { name: '全览' }))
+    const overviewTitle = await screen.findByText('面料全览 · 2 款')
+    const overview = within(overviewTitle.closest<HTMLElement>('[role="dialog"]')!)
+    expect(overview.getByRole('article', { name: '面料 FAB-001' })).toBeInTheDocument()
 
     const marker = screen.getByRole('button', { name: /^引用 2：/ })
     expect(screen.queryByRole('button', { name: /^引用 1：/ })).not.toBeInTheDocument()
-    fireEvent.click(marker)
-    const heading = await screen.findByRole('heading', { name: '引用 · 2 条' })
-    const panel = within(heading.closest('.citation-panel') as HTMLElement)
-    expect(panel.getByText(/本轮保存的支撑证据/)).toBeInTheDocument()
-    expect(panel.getAllByText('02-模拟面料卡-FAB-001.md', { exact: false }).length).toBeGreaterThan(0)
-    expect(panel.getByText(/版本 1 · 02-模拟面料卡-FAB-001\.md · 第 1–9 行/)).toBeInTheDocument()
-    expect(panel.getByText('65% 棉、35% 聚酯纤维')).toBeInTheDocument()
-    const second = panel.getAllByRole('listitem')[1]
-    expect(second).toHaveClass('is-highlighted')
+    fireEvent.click(overview.getByRole('button', { name: '查看原文：FAB-002' }))
+    expect(citations).toHaveAttribute('aria-selected', 'true')
+    const evidence = within(drawer.getByRole('tabpanel', { name: citationTabName }))
+    expect(evidence.getByText(/版本 1 · 02-模拟面料卡-FAB-001\.md · 第 1–9 行/)).toBeInTheDocument()
+    expect(evidence.getAllByRole('listitem')[1]).toHaveClass('is-highlighted')
+    expect(evidence.queryByRole('article', { name: '面料 FAB-001' })).not.toBeInTheDocument()
+    expect(drawer.queryByRole('separator', { name: '调整引用面板宽度' })).not.toBeInTheDocument()
+    fireEvent.click(drawer.getByRole('button', { name: /close|关闭/i }))
 
-    const drawer = screen.getByRole('dialog', { name: '证据原文' })
-    expect(within(drawer).queryByRole('separator', { name: '调整引用面板宽度' })).not.toBeInTheDocument()
-    fireEvent.click(within(drawer).getByRole('button', { name: /close|关闭/i }))
-    fireEvent.click(screen.getByRole('button', { name: /跳转到来源 1/ }))
-    const reopened = within(await screen.findByRole('region', { name: '引用 · 2 条' }))
-    expect(reopened.getAllByRole('listitem')[0]).toHaveClass('is-highlighted')
-    expect(reopened.getAllByRole('listitem')[1]).not.toHaveClass('is-highlighted')
-    fireEvent.click(within(screen.getByRole('dialog', { name: '证据原文' })).getByRole('button', { name: /close|关闭/i }))
+    expect(marker).toBeInTheDocument()
+    fireEvent.click(marker)
+    const reopened = within(await screen.findByRole('dialog', { name: '资料工作台' }))
+    expect(within(await reopened.findByRole('tabpanel', { name: citationTabName })).getAllByRole('listitem')[1]).toHaveClass('is-highlighted')
+    fireEvent.click(reopened.getByRole('tab', { name: fabricTabName }))
+    expect(reopened.getByRole('table')).toBeInTheDocument()
+    fireEvent.click(reopened.getByRole('button', { name: '查看原文：FAB-001' }))
+    expect(within(reopened.getByRole('tabpanel', { name: citationTabName })).getAllByRole('listitem')[0]).toHaveClass('is-highlighted')
+    fireEvent.click(reopened.getByRole('button', { name: /close|关闭/i }))
+    await waitFor(() => expect(marker).toHaveFocus())
     fireEvent.click(screen.getByRole('button', { name: '核对洗护条件' }))
     expect(screen.getByRole('textbox', { name: '聊天消息' })).toHaveValue('刚才比较的面料中，哪些可以机洗？哪些只能手洗，或者仍需供应商确认？')
     expect(sendChatMessage).not.toHaveBeenCalled()

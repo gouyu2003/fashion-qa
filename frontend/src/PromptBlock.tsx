@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { CheckOutlined, CopyOutlined, MenuUnfoldOutlined } from './Icons'
 import { Button, Segmented, Tooltip } from 'antd'
+import { copyText } from './copyText'
 
 const ROLE_COLORS: Record<string, string> = {
   planner: 'var(--planner)', retriever: 'var(--retriever)', answer_validator: 'var(--validator)', expert: 'var(--expert)',
@@ -43,19 +44,7 @@ export const PromptBlock = memo(function PromptBlock({ agentId, agentName, role,
 
   async function copy() {
     try {
-      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(body)
-      else {
-        const area = document.createElement('textarea')
-        area.value = body
-        area.setAttribute('readonly', '')
-        area.style.position = 'fixed'
-        area.style.opacity = '0'
-        document.body.appendChild(area)
-        area.select()
-        const copiedOk = document.execCommand('copy')
-        document.body.removeChild(area)
-        if (!copiedOk) throw new Error('copy rejected')
-      }
+      await copyText(body)
       setCopied('done')
     } catch {
       setCopied('failed')

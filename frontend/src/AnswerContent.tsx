@@ -1,5 +1,5 @@
-import { Tag } from 'antd'
-import { ArrowUpRight } from 'lucide-react'
+import { createContext, useContext } from 'react'
+import type { ComponentProps } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Element, Parent, Root, RootContent } from 'hast'
 import remarkGfm from 'remark-gfm'
@@ -8,6 +8,7 @@ import type { RunResult, SupportingEvidence } from './types'
 import './answerContent.css'
 
 type SelectCitation = (index: number, trigger: HTMLButtonElement) => void
+const CitationContext = createContext<{ evidence: SupportingEvidence[]; select: SelectCitation } | null>(null)
 
 export function citationTitle(evidence: SupportingEvidence) {
   return evidence.filename || evidence.source_title || '未标注来源'
@@ -50,19 +51,25 @@ function withCitationMarkers(count: number) {
   }
 }
 
+function CitationSup({ node, children, ...props }: ComponentProps<'sup'> & { node?: Element }) {
+  const citations = useContext(CitationContext)
+  const index = node?.properties.dataChatCitation
+  if (!citations || typeof index !== 'number') return <sup {...props}>{children}</sup>
+  return <sup className="answer-citation-marker"><button type="button" onClick={event => citations.select(index, event.currentTarget)}
+    aria-label={`引用 ${index + 1}：${citationTitle(citations.evidence[index])}`}>{index + 1}</button></sup>
+}
+
+const citationComponents = { sup: CitationSup }
+
 function AnswerMarkdown({ text, evidence, onCitationSelect }: {
   text: string; evidence: SupportingEvidence[]; onCitationSelect?: SelectCitation
 }) {
-  return <ReactMarkdown remarkPlugins={[remarkGfm]}
-    rehypePlugins={onCitationSelect && evidence.length ? [withCitationMarkers(evidence.length)] : undefined}
-    components={onCitationSelect ? {
-      sup: ({ node, children, ...props }) => {
-        const index = node?.properties.dataChatCitation
-        if (typeof index !== 'number') return <sup {...props}>{children}</sup>
-        return <sup className="answer-citation-marker"><button type="button" onClick={event => onCitationSelect(index, event.currentTarget)}
-          aria-label={`引用 ${index + 1}：${citationTitle(evidence[index])}`}>{index + 1}</button></sup>
-      },
-    } : undefined}>{text}</ReactMarkdown>
+  const citations = onCitationSelect && evidence.length ? { evidence, select: onCitationSelect } : null
+  return <CitationContext.Provider value={citations}>
+    <ReactMarkdown remarkPlugins={[remarkGfm]}
+      rehypePlugins={citations ? [withCitationMarkers(evidence.length)] : undefined}
+      components={citations ? citationComponents : undefined}>{text}</ReactMarkdown>
+  </CitationContext.Provider>
 }
 
 export function answerStatus(result: RunResult, intent = result.chat_context?.intent) {
@@ -72,6 +79,10 @@ export function answerStatus(result: RunResult, intent = result.chat_context?.in
   if (result.failure_type === 'conflict') return { color: 'warning', label: '资料存在冲突' }
   if (result.failure_type === 'insufficient') return { color: 'warning', label: '资料不足' }
   return { color: 'warning', label: '验证未通过' }
+}
+
+function StatusBadge({ color, label }: ReturnType<typeof answerStatus>) {
+  return <span className={`answer-status answer-status--${color}`}><span aria-hidden="true" />{label}</span>
 }
 
 export default function AnswerContent({ result, content, intent, showStatus = true, showReferences = false,
@@ -91,31 +102,29 @@ export default function AnswerContent({ result, content, intent, showStatus = tr
     </details> : null
   const evidence = result.supporting_evidence ?? []
   return <div className="answer-content">
-    {onCitationSelect && evidence.length > 0 ? <section className="answer-sources" aria-label="本轮来源">
-      <div className="answer-sources-label">本轮来源 <span>{evidence.length} 条</span></div>
-      <ol className="answer-sources-strip">
-        {evidence.map((item, index) => <li key={index}>
-          <button type="button" title={citationTitle(item)} aria-current={activeCitation === index ? 'true' : undefined}
-            aria-label={`跳转到来源 ${index + 1}：${citationTitle(item)}`} onClick={event => onCitationSelect(index, event.currentTarget)}>
-            <span className="answer-source-number">{String(index + 1).padStart(2, '0')}</span>
-            <span className="answer-source-title">{citationTitle(item)}</span>
-            <ArrowUpRight size={13} aria-hidden="true" />
-          </button>
-        </li>)}
-      </ol>
-    </section> : null}
     {parts ? parts.map((part, index) => <section className="answer-part" key={`${part.kind}-${index}`} aria-label={part.kind === 'knowledge' ? '知识库部分' : '通用部分'}>
       {showStatus || mixed ? <div className="answer-part-heading">
         {mixed ? <strong>{part.kind === 'knowledge' ? '知识库部分' : '通用部分'}</strong> : null}
-        {showStatus ? <Tag color={part.kind === 'general' ? 'default' : status.color}>{part.kind === 'general' ? '通用回答' : status.label}</Tag> : null}
+        {showStatus ? <StatusBadge {...(part.kind === 'general' ? { color: 'default', label: '通用回答' } : status)} /> : null}
       </div> : null}
       <AnswerMarkdown text={part.content} evidence={evidence} onCitationSelect={part.kind === 'knowledge' ? onCitationSelect : undefined} />
       {part.kind === 'knowledge' ? references : null}
     </section>) : <>
-      {showStatus ? <Tag color={status.color}>{status.label}</Tag> : null}
+      {showStatus ? <StatusBadge {...status} /> : null}
       <AnswerMarkdown text={content ?? result.answer ?? ''} evidence={evidence}
         onCitationSelect={result.verification_applicable !== false ? onCitationSelect : undefined} />
       {result.verification_applicable !== false ? references : null}
     </>}
+    {onCitationSelect && evidence.length > 0 ? <section className="answer-sources" aria-label="本轮来源">
+      <ol className="answer-source-pills">
+        {evidence.map((item, index) => <li key={index}>
+          <button type="button" title={citationTitle(item)} aria-current={activeCitation === index ? 'true' : undefined}
+            aria-label={`跳转到来源 ${index + 1}：${citationTitle(item)}`} onClick={event => onCitationSelect(index, event.currentTarget)}>
+            <span className="answer-source-number">{index + 1}</span>
+            <span className="answer-source-title">{citationTitle(item)}</span>
+          </button>
+        </li>)}
+      </ol>
+    </section> : null}
   </div>
 }
