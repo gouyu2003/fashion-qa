@@ -278,6 +278,7 @@
 .chat-workspace ::selection { background: var(--selection); }
 
 .chat-citations {
+  position: relative;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -285,6 +286,27 @@
   background: var(--sidebar);
   border-left: 1px solid var(--line);
 }
+.chat-citation-resize {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.chat-citation-resize::after {
+  content: '';
+  width: 3px;
+  height: 32px;
+  border-radius: 3px;
+  background: var(--line-strong);
+}
+.chat-citation-resize:is(:hover, :focus-visible, [data-dragging="true"])::after { background: var(--accent); }
+:is(.chat-workspace, .chat-citation-drawer) .chat-citation-resize:focus-visible { outline-offset: -2px; }
+body:has(.chat-citation-resize[data-dragging="true"]) { cursor: col-resize; user-select: none; }
 .chat-citations-placeholder { padding: 20px 18px; }
 .chat-citations-placeholder > div { padding: 24px 15px; text-align: center; background: var(--subtle); border: 1px dashed var(--line-strong); border-radius: 12px; color: var(--muted); }
 .chat-citations-placeholder svg { color: var(--accent); }
@@ -319,11 +341,11 @@
 .citation-item .evidence-location { margin-top: 4px; font-size: 11px; }
 .citation-body .fabric-comparison { margin-top: 16px; }
 
-.chat-citation-drawer .ant-drawer-body { display: flex; flex-direction: column; padding: 0; background: var(--canvas); }
+.chat-citation-drawer .ant-drawer-body { position: relative; display: flex; flex-direction: column; padding: 0; background: var(--canvas); }
 .chat-rail-drawer .ant-drawer-body { padding: 0; background: var(--sidebar); }
 
 @media (min-width: 1280px) {
-  .chat-workspace { grid-template-columns: clamp(206px, 17vw, 244px) minmax(0, 1fr) clamp(280px, 22vw, 342px); }
+  .chat-workspace { grid-template-columns: clamp(206px, 17vw, 244px) minmax(0, 1fr) var(--chat-citation-width, clamp(280px, 22vw, 342px)); }
 }
 
 @media (min-width: 1025px) and (max-height: 800px) {

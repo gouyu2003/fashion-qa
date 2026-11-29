@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Alert, Button, Drawer, Dropdown, Input, Modal, Select, Skeleton, Tag } from 'antd'
 import type { TextAreaRef } from 'antd/es/input/TextArea'
@@ -6,6 +7,7 @@ import { DeleteOutlined, EditOutlined, EllipsisOutlined, PlusOutlined } from '@a
 import { ArrowUp, ArrowUpRight, BookOpen, FileText, Layers, PanelLeft, Square } from 'lucide-react'
 import AnswerContent from './AnswerContent'
 import CitationPanel, { citationPanelId } from './CitationPanel'
+import CitationResizeHandle from './CitationResizeHandle'
 import FabricComparison from './FabricCard'
 import { collectFabricCards, documentKind } from './evidenceFacts'
 import { cancelBackgroundRun, followBackgroundRun, getManagedSystems, getRunDetail } from './api'
@@ -18,6 +20,10 @@ import { ChatApiError, clearPendingChat, createConversation, deleteConversation,
 import type { ChatMessage, Conversation, PendingChat, ChatSelection, PublishedSystem, MemberRunSummary, SourceSummary } from './chatApi'
 import type { ManagedSystem, StoredRunDetail, SystemDocument } from './types'
 import './chat.css'
+
+const MIN_CITATION_WIDTH = 280
+const MAX_CITATION_WIDTH = 640
+const citationSidebarId = 'chat-citation-sidebar'
 
 const statusLabel = { running: '执行中', completed: '已完成', failed: '执行失败', cancelled: '已停止', interrupted: '执行中断' }
 const draftKey = (id?: string) => accountStorageKey(`chat.composer.${id || 'new'}`)
@@ -183,6 +189,8 @@ export default function ChatView() {
   const [stopping, setStopping] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [citationSelection, setCitationSelection] = useState<{ messageId: string; index?: number }>()
+  const [preferredCitationWidth, setPreferredCitationWidth] = useState<number>()
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth)
   const [editing, setEditing] = useState<Conversation>()
   const [title, setTitle] = useState('')
   const [renameBusy, setRenameBusy] = useState(false)
@@ -201,6 +209,16 @@ export default function ChatView() {
   const desktopSidebar = useDesktopColumn('(min-width: 1025px)')
   const inlineCitations = useDesktopColumn('(min-width: 1280px)')
   const citationMessage = messages.find(message => message.message_id === citationSelection?.messageId)
+  const maxCitationWidth = Math.max(MIN_CITATION_WIDTH, Math.min(MAX_CITATION_WIDTH, Math.floor(viewportWidth * (inlineCitations ? 0.45 : 0.55))))
+  const defaultCitationWidth = inlineCitations ? Math.min(342, Math.round(viewportWidth * 0.22)) : 420
+  const clampCitationWidth = (width: number) => Math.max(MIN_CITATION_WIDTH, Math.min(maxCitationWidth, width))
+  const citationWidth = clampCitationWidth(preferredCitationWidth ?? defaultCitationWidth)
+
+  useEffect(() => {
+    const update = () => setViewportWidth(window.innerWidth)
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
 
   const refreshList = useCallback(async (signal?: AbortSignal) => {
     try { setList((await listConversations(signal)).items); setListError('') }
@@ -427,7 +445,12 @@ export default function ChatView() {
     </nav>
   </div>
 
-  return <main className="chat-workspace" aria-label="服装企划问答">
+  const citationResizeHandle = <CitationResizeHandle width={citationWidth} min={MIN_CITATION_WIDTH} max={maxCitationWidth}
+    controls={inlineCitations ? citationSidebarId : citationPanelId}
+    onResize={width => setPreferredCitationWidth(clampCitationWidth(Math.round(width)))} />
+
+  return <main className="chat-workspace" aria-label="服装企划问答"
+    style={inlineCitations ? { '--chat-citation-width': `${citationWidth}px` } as CSSProperties : undefined}>
     <aside className="chat-sidebar">{sidebar}</aside>
     <section className="chat-main">
       <header className="chat-header">
@@ -524,7 +547,8 @@ export default function ChatView() {
       </div>
     </section>
 
-    {inlineCitations ? <aside className="chat-citations" aria-label="引用侧栏">
+    {inlineCitations ? <aside id={citationSidebarId} className="chat-citations" aria-label="引用侧栏">
+      {citationResizeHandle}
       {citationMessage ? <CitationPanel message={citationMessage} onClose={closeCitations} selection={citationSelection} />
         : <div className="chat-citations-placeholder">
           <h2>证据原文</h2>
@@ -536,8 +560,10 @@ export default function ChatView() {
     </aside> : null}
 
     <Drawer rootClassName="chat-rail-drawer" title="聊天会话" placement="left" open={sidebarOpen && !desktopSidebar} onClose={() => setSidebarOpen(false)} size="min(320px, 90vw)">{sidebar}</Drawer>
-    {!inlineCitations ? <Drawer rootClassName="chat-citation-drawer" title="证据原文" placement="right" open={!!citationMessage} size="min(420px, 100vw)"
-      onClose={closeCitations}>
+    {!inlineCitations ? <Drawer rootClassName="chat-citation-drawer" title="证据原文" placement="right" open={!!citationMessage}
+      size={desktopSidebar ? citationWidth : 'min(420px, 100vw)'} onClose={closeCitations}
+      styles={desktopSidebar ? { wrapper: { transitionProperty: 'transform' } } : undefined}>
+      {desktopSidebar && citationMessage ? citationResizeHandle : null}
       {citationMessage ? <CitationPanel message={citationMessage} selection={citationSelection} /> : null}
     </Drawer> : null}
     <Drawer title="本轮运行" open={!!detailId} onClose={() => setDetailId(undefined)} size="min(960px, 100vw)">

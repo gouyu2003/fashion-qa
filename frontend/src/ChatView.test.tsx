@@ -37,7 +37,11 @@ beforeEach(() => {
     await new Promise<void>((_resolve, reject) => signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))))
   })
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 describe('continuous chat', () => {
   it('shows the bound snapshot sources and sends a demo question in one click', async () => {
@@ -127,6 +131,40 @@ describe('continuous chat', () => {
     expect(screen.getByRole('button', { name: /查看引用/ })).toBeDisabled()
   })
 
+  it('resizes the desktop citations from the left edge and respects the viewport limits', async () => {
+    const matchMedia = window.matchMedia
+    vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ ...matchMedia(query), matches: true }))
+    vi.stubGlobal('innerWidth', 1440)
+    const { container } = show()
+    await screen.findByText('已绑定 1 个知识源')
+    const handle = screen.getByRole('separator', { name: '调整引用面板宽度' })
+    const workspace = container.querySelector('main')!
+    const width = () => workspace.style.getPropertyValue('--chat-citation-width')
+    Object.defineProperty(handle, 'setPointerCapture', { value: vi.fn() })
+
+    expect(width()).toBe('317px')
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 1000 })
+    expect(handle.setPointerCapture).toHaveBeenCalledWith(1)
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 900 })
+    expect(width()).toBe('417px')
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 1600 })
+    expect(width()).toBe('280px')
+    fireEvent.pointerCancel(handle, { pointerId: 1 })
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 100 })
+    expect(width()).toBe('280px')
+
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' })
+    expect(width()).toBe('304px')
+    fireEvent.keyDown(handle, { key: 'ArrowRight' })
+    expect(width()).toBe('280px')
+    fireEvent.keyDown(handle, { key: 'End' })
+    expect(width()).toBe('640px')
+    vi.stubGlobal('innerWidth', 1280)
+    fireEvent(window, new Event('resize'))
+    expect(width()).toBe('576px')
+    expect(handle).toHaveAttribute('aria-valuenow', '576')
+  })
+
   it('opens saved citations with file, version, line numbers and fabric comparisons', async () => {
     const fab001 = `# 模拟面料卡 FAB-001
 
@@ -177,6 +215,7 @@ describe('continuous chat', () => {
     expect(second).toHaveClass('is-highlighted')
 
     const drawer = screen.getByRole('dialog', { name: '证据原文' })
+    expect(within(drawer).queryByRole('separator', { name: '调整引用面板宽度' })).not.toBeInTheDocument()
     fireEvent.click(within(drawer).getByRole('button', { name: /close|关闭/i }))
     fireEvent.click(screen.getByRole('button', { name: /跳转到来源 1/ }))
     const reopened = within(await screen.findByRole('region', { name: '引用 · 2 条' }))
