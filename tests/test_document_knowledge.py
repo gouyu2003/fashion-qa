@@ -43,7 +43,7 @@ def test_parser_is_deterministic_and_locations_match_normalized_original():
     ([("a.txt", b"a"), ("A.TXT", b"b")], "duplicate_filename"),
     ([("../a.txt", b"text")], "invalid_filename"),
     ([("a.txt", b"x" * (MAX_FILE_BYTES + 1))], "file_too_large"),
-    ([("a.txt", b"words")] * 11, "file_count"),
+    ([("a.txt", b"words")] * 51, "file_count"),
 ])
 def test_failed_imports_are_recorded_and_not_runnable(store, files, code):
     result = store.import_files("system", "Name", files)

@@ -364,7 +364,7 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
             onChange={(event) => setName(event.target.value)} disabled={locked} /></label> : <p>新版本需上传整套文件；已有版本继续保留。</p>}
           <label>材料文件<input key={inputKey} type="file" aria-label="材料文件" accept=".txt,.md" multiple disabled={locked}
             onChange={(event) => setFiles(Array.from(event.target.files ?? []))} /></label>
-          <small>最多 10 个文件；单文件 2 MiB；总计 10 MiB。</small>
+          <small>最多 50 个文件；单文件 2 MiB；总计 10 MiB。</small>
           {files.length > 0 ? <ul>{files.map((file, i) => <li key={i}>{file.name} · {(file.size / 1024).toFixed(1)} KiB</li>)}</ul> : null}
           {error && importOpen ? <Alert type="error" showIcon message="导入失败" description={error} /> : null}
           <Button type="primary" block loading={busy} disabled={locked || !files.length || (!targetId && !name.trim())} onClick={handleImport}>

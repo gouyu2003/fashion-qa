@@ -8,7 +8,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from src.knowledge.corpus import MAX_FILE_BYTES, MAX_FILES, ImportFailure
+from src.knowledge.corpus import MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, ImportFailure
 from src.knowledge.embedding import EmbeddingError, RetrievalMode, index_status, start_index
 from src.knowledge.store import KnowledgeStore, embedding_root
 from src.runtime.system import DEFAULT_CATALOG_PATH, lexical_retriever, pin_source_embedding, resolve_system, retriever_from_snapshot
@@ -105,7 +105,15 @@ def upload_files(files: list[UploadFile]) -> list[tuple[str, bytes]]:
     # Oversize reads are capped; the importer records a failed version.
     if len(files) > MAX_FILES:
         return [(file.filename or "", b"") for file in files[:MAX_FILES + 1]]
-    return [(file.filename or "", file.file.read(MAX_FILE_BYTES + 1)) for file in files]
+    loaded = []
+    remaining = MAX_TOTAL_BYTES + 1
+    for file in files:
+        raw = file.file.read(min(MAX_FILE_BYTES + 1, remaining))
+        loaded.append((file.filename or "", raw))
+        remaining -= len(raw)
+        if remaining == 0:
+            break
+    return loaded
 
 
 @router.post("/sources")

@@ -134,6 +134,35 @@ def test_delete_rejects_active_imports_and_allows_failed_records(client):
     assert client.delete(f"/api/v1/knowledge/sources/{source_id}").status_code == 200
 
 
+def test_import_accepts_fifty_files_but_rejects_the_fifty_first(client):
+    files = [("files", (f"note-{i:02d}.txt", b"Fabric care instructions.")) for i in range(50)]
+    created = client.post("/api/v1/knowledge/sources", data={"name": "Fabric notes"}, files=files)
+    assert created.status_code == 200
+    assert created.json()["file_count"] == 50
+    source_id = created.json()["source_id"]
+    versions = f"/api/v1/knowledge/sources/{source_id}/versions"
+    updated = client.post(versions, files=files)
+    assert updated.status_code == 200
+    assert updated.json()["current_version"] == 2
+    assert updated.json()["versions"][0]["file_count"] == 50
+
+    rejected = client.post(versions, files=[*files, ("files", ("extra.txt", b"Extra fabric notes."))])
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"] == {
+        "source_id": source_id, "version": 3,
+        "code": "file_count", "message": "每次请选择 1 至 50 个文件。",
+    }
+    assert client.get(f"/api/v1/knowledge/sources/{source_id}").json()["current_version"] == 2
+
+
+def test_upload_still_rejects_files_over_the_combined_size_limit(client):
+    content = b"x" * (2 * 1024 * 1024)
+    files = [("files", (f"note-{i}.txt", content)) for i in range(6)]
+    rejected = client.post("/api/v1/knowledge/sources", data={"name": "Oversized notes"}, files=files)
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"]["code"] == "total_too_large"
+
+
 def test_failed_version_has_an_id_and_keeps_last_ready_version(client):
     source_id = client.post("/api/v1/knowledge/sources", data={"name": "Notes"}, files=FILES).json()["source_id"]
     failed = client.post(f"/api/v1/knowledge/sources/{source_id}/versions", files=[("files", ("bad.txt", b"\xff"))])

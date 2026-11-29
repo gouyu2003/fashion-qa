@@ -13,7 +13,7 @@ from src.knowledge.bm25_retriever import BM25Retriever, tokenize, tokenize_mixed
 PARSER_VERSION = "text-v1"
 INDEX_VERSION = "bm25-en-v1"
 MAX_CHARS = 600
-MAX_FILES = 10
+MAX_FILES = 50
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 10 * 1024 * 1024
 MAX_CHUNKS = 20_000
@@ -117,7 +117,7 @@ def parse_document(filename: str, raw: bytes) -> dict[str, Any]:
 
 def prepare_corpus(files: list[tuple[str, bytes]]) -> tuple[dict[str, Any], dict[str, Any]]:
     if not 1 <= len(files) <= MAX_FILES:
-        raise ImportFailure("file_count", "每次请选择 1 至 10 个文件。")
+        raise ImportFailure("file_count", f"每次请选择 1 至 {MAX_FILES} 个文件。")
     if sum(len(raw) for _, raw in files) > MAX_TOTAL_BYTES:
         raise ImportFailure("total_too_large", "文件总大小不能超过 10 MiB。")
     if len({name.casefold() for name, _ in files}) != len(files):
