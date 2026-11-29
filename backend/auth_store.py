@@ -11,7 +11,10 @@ from uuid import uuid4
 
 
 SESSION_SECONDS = 8 * 60 * 60
-DEMO_ACCOUNTS = (('admin', 'admin', 'admin123'), ('demo', 'user', 'demo123'))
+ADMIN_ACCOUNT = ('admin', 'admin', 'admin123')
+LOCAL_MEMBER_ACCOUNT = ('user', 'user', 'user123')
+LEGACY_MEMBER_ACCOUNT = ('demo', 'user', 'demo123')
+DEMO_PASSWORDS = frozenset(account[2] for account in (ADMIN_ACCOUNT, LOCAL_MEMBER_ACCOUNT, LEGACY_MEMBER_ACCOUNT))
 
 
 class AuthError(Exception):
@@ -78,21 +81,40 @@ class AuthStore:
             db.execute("""CREATE TABLE IF NOT EXISTS login_failures (
                 username TEXT NOT NULL, ip TEXT NOT NULL, count INTEGER NOT NULL,
                 blocked_until INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(username,ip))""")
-            for username, role, default in DEMO_ACCOUNTS:
-                row = db.execute('SELECT * FROM users WHERE username=?', (username,)).fetchone()
-                if row:
-                    if self.settings.enterprise and any(self._matches(row, weak) for _, _, weak in DEMO_ACCOUNTS):
-                        raise RuntimeError(f'请先更换 {username} 的本机演示密码。')
+            if self.settings.enterprise:
+                for row in db.execute("SELECT * FROM users WHERE username IN ('admin','demo','user')"):
+                    if any(self._matches(row, weak) for weak in DEMO_PASSWORDS):
+                        raise RuntimeError(f"请先更换 {row['username']} 的本机演示密码。")
+                member_account = LEGACY_MEMBER_ACCOUNT
+            else:
+                self._rename_local_member(db)
+                member_account = LOCAL_MEMBER_ACCOUNT
+            for username, role, default in (ADMIN_ACCOUNT, member_account):
+                if db.execute('SELECT 1 FROM users WHERE username=?', (username,)).fetchone():
                     continue
                 password = default
                 if self.settings.enterprise:
                     password = os.getenv(f'MAQA_BOOTSTRAP_{username.upper()}_PASSWORD', '')
-                    if not 8 <= len(password) <= 128 or password in {entry[2] for entry in DEMO_ACCOUNTS}:
+                    if not 8 <= len(password) <= 128 or password in DEMO_PASSWORDS:
                         raise RuntimeError(f'请为 {username} 配置 8–128 位的独立初始密码。')
                     if password == os.getenv('MAQA_BOOTSTRAP_DEMO_PASSWORD' if role == 'admin' else 'MAQA_BOOTSTRAP_ADMIN_PASSWORD'):
                         raise RuntimeError('两个预置账号必须使用不同的企业初始密码。')
                 self._insert(db, username, role, password)
             return db.execute("SELECT id FROM users WHERE username='admin'").fetchone()[0]
+
+    def _rename_local_member(self, db):
+        old_name, role, old_password = LEGACY_MEMBER_ACCOUNT
+        new_name, _, new_password = LOCAL_MEMBER_ACCOUNT
+        if db.execute('SELECT 1 FROM users WHERE username=?', (new_name,)).fetchone():
+            return
+        member = db.execute('SELECT * FROM users WHERE username=? AND role=?', (old_name, role)).fetchone()
+        if member is None or not self._matches(member, old_password):
+            return
+        salt = secrets.token_bytes(16)
+        db.execute('UPDATE users SET username=?, salt=?, password_hash=? WHERE id=?',
+                   (new_name, salt, password_hash(new_password, salt), member['id']))
+        db.execute('DELETE FROM auth_sessions WHERE user_id=?', (member['id'],))
+        db.execute('DELETE FROM login_failures WHERE username IN (?,?)', (old_name, new_name))
 
     @staticmethod
     def _public(row):
@@ -191,7 +213,7 @@ class AuthStore:
             return self._public(self._user(db, user_id))
 
     def _validate_password(self, password):
-        if self.settings.enterprise and password in {entry[2] for entry in DEMO_ACCOUNTS}:
+        if self.settings.enterprise and password in DEMO_PASSWORDS:
             raise AuthError(422, '企业账号请使用自定义密码。')
 
     def set_password(self, user_id, password, current_password=None):

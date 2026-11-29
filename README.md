@@ -116,7 +116,7 @@ Set-Location frontend
 npm run dev
 ```
 
-浏览器打开 <http://127.0.0.1:5273> 或 <http://localhost:5273>。本机模式首次启动会初始化管理员 `admin / admin123` 和企划成员 `demo / demo123`。两个地址的登录 Cookie 分别保存，请在同一地址完成一次登录和操作。
+浏览器打开 <http://127.0.0.1:5273> 或 <http://localhost:5273>。本机模式首次启动会初始化管理员 `admin / admin123` 和企划成员 `user / user123`。旧版仍使用默认密码的 `demo` 账号在升级后会沿用原 ID 改为 `user`，需要重新登录。两个地址的登录 Cookie 分别保存，请在同一地址完成一次登录和操作。
 
 如需另开一套本机开发服务，在两个启动终端中分别配置相同的 `MAQA_DEV_WEB_PORT` 和 `MAQA_DEV_API_PORT`，并把 Uvicorn 的 `--port` 改为后者。
 
