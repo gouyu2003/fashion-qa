@@ -305,8 +305,11 @@ def hybrid_model(monkeypatch, *, knowledge='', general='', answer='你好！有�
     return calls
 
 
-@pytest.mark.parametrize('question', ['你好', '你能做什么？', '解释机器学习', '写一封感谢信', '写一个 Python 排序函数'])
-def test_general_first_turn_skips_knowledge_and_persists_metadata(chat, monkeypatch, question):
+@pytest.mark.parametrize(('question', 'model_calls'), [
+    ('你好', 1), ('  您好。  ', 1), ('在吗？！', 1), ('谢谢～', 1),
+    ('你能做什么？', 2), ('解释机器学习', 2), ('写一封感谢信', 2), ('写一个 Python 排序函数', 2),
+])
+def test_general_first_turn_skips_knowledge_and_persists_metadata(chat, monkeypatch, question, model_calls):
     hybrid_model(monkeypatch, general=question, answer='**通用回复**')
     key = create(chat)['conversation_id']
     detail = finish(chat, chat.store.send(key, question, 'one'))
@@ -317,8 +320,9 @@ def test_general_first_turn_skips_knowledge_and_persists_metadata(chat, monkeypa
     assert state['response_parts'] == [{'kind': 'general', 'content': '**通用回复**'}]
     assert state['verification_applicable'] is False and state['verified'] is False
     assert state['failure_type'] == 'none' and state['supporting_evidence'] == []
-    assert detail.run.metrics.llm_call_count == 2
-    assert set(detail.run.metrics.agent_usage) == {'chat_context', 'chat_general'}
+    assert detail.run.metrics.llm_call_count == model_calls
+    expected_agents = {'chat_general'} if model_calls == 1 else {'chat_context', 'chat_general'}
+    assert set(detail.run.metrics.agent_usage) == expected_agents
     assert chat.store.messages(key)[-1]['result'] == state
     terminal = detail.events[-1].payload['result']
     exported = json.loads(next(chat.repository.export_runs_jsonl()))['run']['final_state']
@@ -326,6 +330,56 @@ def test_general_first_turn_skips_knowledge_and_persists_metadata(chat, monkeypa
     summary = chat.repository.get_stats_summary()
     assert summary.completed_runs == 1 and summary.verification_applicable_runs == 0
     assert summary.verification_pass_rate == 0
+
+
+def test_pure_greeting_and_fabric_question_after_three_turns(chat, monkeypatch):
+    key = create(chat)['conversation_id']
+    topics = ['面料成分', '克重', '洗护说明']
+    for i, topic in enumerate(topics):
+        finish(chat, chat.store.send(key, topic, str(i)))
+    calls = hybrid_model(monkeypatch, answer='你好！')
+    run = finish(chat, chat.store.send(key, '你好！', 'greeting')).run
+    resolution = run.final_state['chat_context']
+    assert len(run.context.config_snapshot['_chat']['history']) == 6
+    assert resolution['intent'] == 'standalone' and resolution['used_message_ids'] == []
+    assert resolution['resolved_question'] == resolution['general_question'] == '你好！'
+    assert resolution['knowledge_question'] == resolution['clarification'] == ''
+    assert resolution['model_diagnostics']['calls'] == []
+    assert [general for general, _ in calls] == [True]
+    assert chat.questions == topics
+
+    mixed_text = '你好，MF-301783 能机洗吗？'
+    calls = hybrid_model(monkeypatch, knowledge='MF-301783 能机洗吗？')
+    run = finish(chat, chat.store.send(key, mixed_text, 'fabric')).run
+    assert [general for general, _ in calls] == [False]
+    assert json.loads(calls[0][1].split('\n输入数据：\n')[1])['current_question'] == mixed_text
+    assert run.final_state['verification_applicable'] is True
+    assert chat.questions[-1] == 'MF-301783 能机洗吗？'
+
+
+@pytest.mark.parametrize(('previous_answer', 'route', 'routed_text', 'intent'), [
+    ('这三款面料已介绍完毕。', 'general', '好的', 'standalone'),
+    ('要我把苎麻、真丝和亚麻这三款面料整理成表格吗？', 'knowledge', '按面料卡把苎麻、真丝和亚麻整理成表格', 'formatting'),
+    ('你要查第一款还是第二款？', 'clarification', '你想查哪一款面料？', 'clarification'),
+])
+def test_acknowledgement_routes_with_previous_exchange(chat, monkeypatch, previous_answer, route, routed_text, intent):
+    key = create(chat)['conversation_id']
+    hybrid_model(monkeypatch, general='介绍面料', answer=previous_answer)
+    finish(chat, chat.store.send(key, '介绍面料', 'intro'))
+    calls = hybrid_model(monkeypatch, intent=intent, answer='收到。', **{route: routed_text})
+    run = finish(chat, chat.store.send(key, '好的', 'ack')).run
+    instructions, payload = calls[0][1].split('\n输入数据：\n')
+    for example in ('没有待办时', '要我把这三款面料整理成表格吗？', '你要查第一款还是第二款？'):
+        assert example in instructions
+    routing_input = json.loads(payload)
+    assert routing_input['current_question'] == '好的' and routing_input['messages'][-1]['content'] == previous_answer
+    assert run.status == 'completed' and run.final_state['chat_context']['intent'] == intent
+    assert [general for general, _ in calls] == ([False, True] if route == 'general' else [False])
+    assert chat.questions == ([routed_text] if route == 'knowledge' else [])
+    if route == 'clarification':
+        assert run.final_state['answer'] == routed_text
+    if route == 'general':
+        assert run.final_state['answer'] == '收到。'
 
 
 @pytest.mark.parametrize('failure', ['none', 'insufficient', 'conflict'])
@@ -374,11 +428,44 @@ def test_routing_repairs_once_without_changing_to_another_path(chat, monkeypatch
     class InvalidModel:
         def invoke(self, prompt):
             calls.append(prompt)
-            return SimpleNamespace(content='{}')
+            return SimpleNamespace(content=json.dumps({'intent': 'standalone', 'resolved_question': '好的',
+                                                       'knowledge_question': '', 'general_question': ''}))
     monkeypatch.setattr('src.llm.build_chat_model', lambda config: InvalidModel())
-    detail = finish(chat, chat.store.send(create(chat)['conversation_id'], '完整问题', 'one'))
+    key = create(chat)['conversation_id']
+    detail = finish(chat, chat.store.send(key, '好的', 'one'))
     assert detail.run.status == 'failed' and detail.run.error.error_type == 'chat_context_error'
     assert len(calls) == 2 and chat.questions == []
+    assert 'missing_routed_question' in calls[1]
+    assert 'knowledge_question 和 general_question 至少填写一项' in calls[1]
+    assert chat.store.messages(key)[-1]['error'] == '暂时无法处理这条消息，请重试。'
+
+
+@pytest.mark.parametrize(('invalid_fields', 'field', 'code'), [
+    ({'intent': 'ack'}, 'intent', 'literal_error'),
+    ({'resolved_question': ''}, 'resolved_question', 'missing_resolved_question'),
+    ({'general_question': ''}, '$', 'missing_routed_question'),
+    ({'clarification': '哪一款？'}, 'clarification', 'unexpected_clarification'),
+    ({'intent': 'clarification'}, 'clarification', 'missing_clarification'),
+    ({'intent': 'clarification', 'clarification': '哪一款？'}, '$', 'clarification_conflict'),
+    ({'used_message_ids': ['unknown']}, 'used_message_ids', 'unknown_history_id'),
+])
+def test_router_can_repair_specific_validation_error(chat, monkeypatch, invalid_fields, field, code):
+    valid = {'intent': 'standalone', 'resolved_question': '好的', 'general_question': '好的', 'knowledge_question': ''}
+    responses = iter([{**valid, **invalid_fields}, valid])
+    prompts = []
+
+    class RepairModel:
+        def invoke(self, prompt):
+            prompts.append(prompt)
+            return SimpleNamespace(content=json.dumps(next(responses)))
+
+    monkeypatch.setattr('src.llm.build_chat_model', lambda config: RepairModel())
+    config = context_config(create(chat)['config_snapshot'])
+    result = resolve_context({'history': [], 'config': config}, '好的', LLMUsageCollector())
+    assert result['general_question'] == '好的' and result['model_diagnostics']['retry_count'] == 1
+    issue, = result['model_diagnostics']['calls'][0]['validation_errors']
+    assert (issue['path'], issue['code']) == (field, code)
+    assert json.dumps(issue, ensure_ascii=False) in prompts[1]
 
 
 def test_general_repair_and_cancel_during_generation(chat, monkeypatch):
@@ -386,7 +473,7 @@ def test_general_repair_and_cancel_during_generation(chat, monkeypatch):
     key = create(chat)['conversation_id']
     detail = finish(chat, chat.store.send(key, '你好', 'one'))
     assert detail.run.status == 'completed'
-    assert detail.run.metrics.llm_call_count == 3
+    assert detail.run.metrics.llm_call_count == 2
     assert detail.run.final_state['chat_context']['general_diagnostics']['retry_count'] == 1
     from threading import Event
     cancellation = Event()
@@ -473,23 +560,30 @@ def test_history_includes_general_exchange_for_followup_without_relabeling_evide
     assert chat.store.messages(key)[-3]['result']['verification_applicable'] is False
 
 
-def test_queued_v2_still_uses_routed_generation_with_its_frozen_prompt(chat, monkeypatch):
+@pytest.mark.parametrize('version', ['v2', 'v3'])
+def test_queued_run_still_uses_routed_generation_with_its_frozen_prompt(chat, monkeypatch, version):
     key = create(chat)['conversation_id']
-    queued = chat.store.send(key, '你好', 'v2')
+    queued = chat.store.send(key, '你好', 'original')
     snapshot = chat.repository.get_run(queued['run_id']).context.config_snapshot
     config = snapshot['_chat']['config']
-    config.update(policy_version='chat-hybrid-v2', prompt_version='chat-context-v2', instructions='frozen v2 prompt')
-    config.pop('topic_planner_instructions')
-    config.pop('topic_review_instructions')
+    config.update(policy_version=f'chat-hybrid-{version}', prompt_version=f'chat-context-{version}', instructions=f'frozen {version} prompt')
+    if version == 'v2':
+        config.pop('topic_planner_instructions')
+        config.pop('topic_review_instructions')
     with chat.repository._connection() as db:
         db.execute('UPDATE runs SET config_snapshot_json=? WHERE run_id=?', (json.dumps(snapshot), queued['run_id']))
     calls = hybrid_model(monkeypatch, general='你好', answer='在的。')
     run = finish(chat, queued).run
     assert run.status == 'completed' and run.final_state['answer'] == '在的。'
-    assert run.final_state['chat_context']['policy_version'] == 'chat-hybrid-v2'
+    assert run.final_state['chat_context']['policy_version'] == f'chat-hybrid-{version}'
     assert run.final_state['verification_applicable'] is False
-    assert calls[0][1].startswith('frozen v2 prompt\n')
-    assert chat.store.send(key, '你好', 'v2')['run_id'] == queued['run_id']
+    assert calls[0][1].startswith(f'frozen {version} prompt\n')
+    assert chat.store.send(key, '你好', 'original')['run_id'] == queued['run_id']
+    calls.clear()
+    next_run = finish(chat, chat.store.send(key, '你好', 'new')).run
+    assert next_run.final_state['chat_context']['policy_version'] == 'chat-hybrid-v4'
+    assert next_run.final_state['chat_context']['prompt_version'] == 'chat-context-v4'
+    assert [general for general, _ in calls] == [True]
 
 
 def test_topic_pipeline_uses_frozen_chat_only_instructions(chat, monkeypatch):

@@ -83,6 +83,28 @@ describe('continuous chat', () => {
     expect(screen.getByText('回答 b')).toBeInTheDocument()
   })
 
+  it('keeps the conversation visible while refreshing after a follow-up', async () => {
+    show('/chat/a')
+    const previousAnswer = await screen.findByText('回答 a')
+    const heading = screen.getByRole('heading', { name: '会话 a' })
+    const input = screen.getByRole('textbox', { name: '聊天消息' })
+    let resolveRefresh!: (value: { items: ChatMessage[] }) => void
+    vi.mocked(getChatMessages).mockImplementation(() => new Promise(resolve => { resolveRefresh = resolve }))
+    vi.mocked(sendChatMessage).mockResolvedValueOnce({ run_id: 'run-follow-up', conversation_id: 'a' })
+    const followUp: ChatMessage = { ...message('follow-up', '这款能机洗吗？'), conversation_id: 'a', role: 'user', turn_index: 2 }
+
+    fireEvent.change(input, { target: { value: followUp.content } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(resolveRefresh).toBeDefined())
+    expect(previousAnswer).toBeVisible()
+
+    await act(async () => resolveRefresh({ items: [message('a', '回答 a'), followUp] }))
+    expect(previousAnswer).toBeVisible()
+    expect(heading).toHaveTextContent('会话 a')
+    expect(screen.getByText(followUp.content)).toBeVisible()
+    expect(getChatMessages).toHaveBeenCalledTimes(2)
+  })
+
   it('reuses the saved request id to recover an unconfirmed submission', async () => {
     savePendingChat({ createId: 'create-saved', requestId: 'request-saved', question: '那本科生呢？', conversationId: 'a', selection: { system_id: 'system-1', system_version: 'v1' } }, 'a')
     show('/chat/a')

@@ -90,6 +90,12 @@ def test_auth_policy_ownership_public_fields_and_stream(clients):
     stream = member.get(url + '/events/stream')
     assert 'run_cancelled' in stream.text and 'internal detail' not in stream.text
     assert 'config_snapshot' not in stream.text and 'diagnostic_calls' not in stream.text
+    messages_url = f'/api/v1/conversations/{cid}/messages'
+    messages = member.get(messages_url).json()['items']
+    assert 'internal detail' not in str(messages)
+    retry = member.post(messages_url, json={'question': '好的', 'client_request_id': 'ack'}).json()['run_id']
+    app.state.interactive.settle(retry, 'failed', 'chat_context_error', '暂时无法处理这条消息，请重试。')
+    assert member.get(messages_url).json()['items'][-1]['error'] == '暂时无法处理这条消息，请重试。'
     assert member.delete(f'/api/v1/conversations/{cid}').status_code == 204
     assert member.get(url).status_code == 404
     assert admin.get(url).status_code == 200

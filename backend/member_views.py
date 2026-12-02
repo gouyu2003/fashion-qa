@@ -3,6 +3,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+from src.runtime.chat_context import ROUTING_RETRY_MESSAGE
 from src.runtime.models import RunStatus
 
 
@@ -46,8 +47,10 @@ def answer_view(state):
 def message_view(message):
     result = pick(message, 'message_id', 'conversation_id', 'role', 'content', 'turn_index',
                   'sequence', 'run_id', 'status', 'created_at', 'finished_at')
-    result.update(context=pick(message['context'], 'intent'), result=answer_view(message['result']),
-                  error='本轮回答未完成。' if message.get('error') else None)
+    error = message.get('error') or None
+    if error and error != ROUTING_RETRY_MESSAGE:
+        error = '本轮回答未完成。'
+    result.update(context=pick(message['context'], 'intent'), result=answer_view(message['result']), error=error)
     return result
 
 

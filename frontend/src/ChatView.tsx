@@ -250,7 +250,6 @@ export default function ChatView() {
   const [detail, setDetail] = useState<StoredRunDetail>()
   const [summary, setSummary] = useState<MemberRunSummary>()
   const [detailError, setDetailError] = useState('')
-  const [reload, setReload] = useState(0)
   const scroller = useRef<HTMLDivElement>(null)
   const composer = useRef<TextAreaRef>(null)
   const followBottom = useRef(true)
@@ -322,7 +321,7 @@ export default function ChatView() {
       void refreshList()
       if (routeRef.current === origin) {
         setPending(undefined); setQuestion(''); followBottom.current = true
-        if (origin && origin === request.conversationId) { await loadChat(origin); setReload(n => n + 1) }
+        if (origin && origin === request.conversationId) await loadChat(origin)
         else navigate(`/chat/${request.conversationId}`)
       }
     } catch (e) {
@@ -366,7 +365,7 @@ export default function ChatView() {
         .finally(() => { if (!ctrl.signal.aborted) setLoading(false) })
     } else { setLoading(false) }
     return () => ctrl.abort()
-  }, [conversationId, loadChat, performSubmit, refreshList, reload])
+  }, [conversationId, loadChat, performSubmit, refreshList])
 
   const activeRun = conversation?.active_run_id
   useEffect(() => {
