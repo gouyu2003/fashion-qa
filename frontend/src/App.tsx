@@ -80,7 +80,7 @@ const { Paragraph, Text, Title } = Typography
 const ChatView = lazy(() => import('./ChatView'))
 
 const DESKTOP_RAIL_QUERY = '(min-width: 1025px)'
-const BRAND_NAME = '服装企划问答 · 趋势 · 面料 · 洗护核对'
+const BRAND_NAME = '服装面料问答 · 趋势 · 面料 · 洗护核对'
 const RAIL_TOOLTIP_PROPS = {
   placement: 'right',
   trigger: ['hover', 'focus'],
@@ -718,7 +718,7 @@ export default function App() {
         <button className="sidebar-toggle" type="button" aria-label="打开导航菜单" aria-expanded={sidebarOpen} aria-controls="workspace-navigation" onClick={() => setSidebarOpen(true)}>
           <MenuOutlined />
         </button>
-        <div className="app-mobile-brand"><strong>服装企划问答工作台</strong></div>
+        <div className="app-mobile-brand"><strong>服装面料问答工作台</strong></div>
         <Badge status={serviceStatus} text={systemError ? '配置异常' : serviceReady ? '在线' : '连接中'} />
       </header>
 
@@ -729,7 +729,7 @@ export default function App() {
               <BotMessageSquareOutlined />
             </div>
             <div className="brand-copy">
-              <strong>服装企划问答</strong>
+              <strong>服装面料问答</strong>
               <span>趋势 · 面料 · 洗护核对</span>
             </div>
           </div>

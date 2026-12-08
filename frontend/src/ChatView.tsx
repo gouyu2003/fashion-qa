@@ -514,7 +514,7 @@ export default function ChatView() {
     onSelect={next => setCitationSelection({ ...next, messageId: citationMessage.message_id })}
     onClose={inlineCitations ? closeCitations : undefined} /> : null
 
-  return <main className="chat-workspace" aria-label="服装企划问答"
+  return <main className="chat-workspace" aria-label="服装面料问答"
     style={inlineCitations && workbench ? { '--chat-citation-width': `${citationWidth}px` } as CSSProperties : undefined}>
     <aside className="chat-sidebar">{sidebar}</aside>
     <section className="chat-main">

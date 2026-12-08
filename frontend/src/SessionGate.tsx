@@ -109,7 +109,7 @@ export default function SessionGate() {
   return <main className="auth-screen">
     <section className="auth-card" aria-labelledby="auth-title">
       <div className="brand-mark"><BotMessageSquareOutlined /></div>
-      <h1 id="auth-title">服装企划问答</h1>
+      <h1 id="auth-title">服装面料问答</h1>
       <Form layout="vertical" onFinish={signIn} requiredMark={false}>
         <Form.Item name="username" label="用户名" rules={[{ required: true, message: '请输入用户名。' }]}>
           <Input autoComplete="username" autoFocus maxLength={64} />
