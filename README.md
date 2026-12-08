@@ -157,9 +157,10 @@ HTTP 客户端先向 `/api/v1/auth/login` 登录，保留响应 Cookie。POST、
 
 ## 导入用户材料（阶段 3）
 
-在“知识源”页面填写名称并上传中文、英文或混合的 UTF-8（可带 BOM）`.txt`、`.md` 文件。
-一份知识源可以包含多个文件：最多 50 个文件，单文件 2 MiB，总计 10 MiB，最多 20,000 个片段。
-导入完成后可查看文件清单和带行号的片段预览，点击“用于问答”选择该知识源及版本。
+在“知识源”页面填写名称，上传 TXT、MD、CSV、XLSX、DOCX、PDF、PNG、JPG、JPEG 或 WEBP。TXT/MD 使用 UTF-8，CSV 也支持 GB18030。旧版 DOC/XLS 请先另存为 DOCX/XLSX。
+每个版本最多 50 个文件，单文件 20 MiB，总计 100 MiB，最多 20,000 个片段。XLSX 的公式列使用已保存的计算值。独立图片可以在资料库和引用中查看原图，Excel 引用显示工作表和行号，PDF 引用显示页码。
+视觉识别默认关闭。目标百炼工作空间可以调用视觉模型且资料允许外发时，设置 `MAQA_VISION_DISABLED=0`。模型由 `MAQA_VISION_MODEL` 指定，默认 `qwen3.7-plus`，复用 `DEEPSEEK_API_KEY` 和 `DEEPSEEK_BASE_URL`。启用后，待识别的图片和 PDF 扫描页发送至百炼。可提取正文的 PDF 页在本地导入，扫描页未能识别时会显示解析提示。
+图片最多 3,200 万像素，PDF 每份最多 500 页和 24 个识别页，每批最多调用视觉模型 60 次。Office 文档解包上限为 128 MiB，XLSX 和 CSV 支持最多 256 列。
 材料无需包含题目、标准答案或支撑事实；实时页会展示文件数和片段数，不生成 HotpotQA 指标或示例题。
 
 TXT 按空行分段，Markdown 识别以 `#` 至 `######` 加空白开头的标题并保留其层级；代码围栏内的标题标记按正文处理。下划线式标题（Setext）暂不识别为标题层级。正文作为普通文本解析，不执行 HTML、不读取外部链接。
@@ -208,8 +209,10 @@ HTTP 接口：
 | `DELETE /api/v1/knowledge/sources/{source_id}` | 删除可选来源，保留快照材料；重复删除返回成功，导入中返回 409 |
 | `POST /api/v1/knowledge/sources/{source_id}/versions` | multipart 多个 `files`，导入整套材料的新版本 |
 | `GET /api/v1/knowledge/sources/{source_id}/versions/{version}/chunks` | 使用 `limit`、`offset` 分页预览片段 |
+| `GET /api/v1/knowledge/sources/{source_id}/versions/{version}/files/{filename}` | 登录后查看该版本登记的原图。传入 `thumbnail=true` 可取缩略图 |
 
-已创建版本的导入失败返回 HTTP 422，`detail` 包含 `source_id`、`version`、`code` 和 `message`。名称校验等创建前错误没有版本 ID；缺少必填表单字段时使用 FastAPI 的请求校验错误格式。访问不存在的知识源返回 HTTP 404。
+含图片或 PDF 的批次通过预检后返回 HTTP 202，响应包含 `source_id` 和 `import_version`。通过来源详情查询该版本的 `status`、`processed_files`、`total_files` 和失败原因。版本就绪后可以使用 BM25，Hybrid 需要为该版本单独构建向量索引。
+同步导入和异步预检失败返回 HTTP 422。已分配版本时，`detail` 包含 `source_id`、`version`、`code` 和 `message`。访问不存在的知识源返回 HTTP 404。
 问答请求可增加正整数 `source_version`；省略时使用最新成功导入的版本。预置 HotpotQA 记录没有文档版本，向其提交 `source_version` 会被拒绝；不存在或未就绪的用户文档版本也不能运行。
 `/api/v1/system/options` 返回已绑定且可用的文档源和版本；普通文档的题型、标准支撑事实与示例题为 `null`。
 
@@ -264,5 +267,5 @@ npm run build
 ## 当前边界
 
 当前支持 Planner、Retriever、Expert、Validator、Lead 五类注册角色，保留四种原有执行模板的兼容入口；协作协议页提供六种可保存和版本化的起始模板，新系统统一选择个人协议的明确发布版本或草稿修订。每套系统 1～5 个实例，支持 HotpotQA 单条记录和中文、英文或混合 TXT/MD 多文件知识源。前端提供实例/协议配置、实时问答、运行历史和材料版本管理。
-每个检索角色首版绑定一个材料版本；多专家可以分别绑定不同材料，由审核者汇总证据。DOCX/PDF、OCR、向量检索和单个实例联合检索多个知识源尚未实现。
+每个检索角色绑定一个材料版本。多专家可以分别绑定不同材料，由审核者汇总证据。
 首版用户协议支持顺序、单层并行汇合、白名单条件路由和有限循环。独立智能体库、跨运行记忆、自进化学习、系统包导出、异机启动、任意嵌套图和稳定的非流式对外问答 API 属于后续阶段。

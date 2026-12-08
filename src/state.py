@@ -23,7 +23,18 @@ class SubQuestion(TypedDict):
     depends_on: list[str]
 
 
-class EvidenceChunk(TypedDict):
+class DocumentPosition(TypedDict, total=False):
+    location_kind: Literal['row', 'page', 'section', 'image']
+    record_id: str
+    sheet_name: str
+    row_number: int
+    page_number: int
+    media_type: str
+    asset_filename: str
+    extraction: Literal['vision']
+
+
+class EvidenceChunk(DocumentPosition):
     evidence_id: NotRequired[str]
     text: str
     source_title: str
@@ -61,7 +72,7 @@ class ConflictPair(TypedDict):
     conflict_description: str
 
 
-class SupportingEvidence(TypedDict):
+class SupportingEvidence(DocumentPosition):
     evidence_id: NotRequired[str]
     sq_id: str
     text: str

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Empty, Modal, Segmented, Tabs } from 'antd'
 import { ArrowUpRight, X } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
 import { citationTitle } from './AnswerContent'
 import EvidenceLocation from './EvidenceLocation'
+import KnowledgeImagePreview from './KnowledgeImagePreview'
 import FabricComparison, { FabricCard, FabricMatrix } from './FabricCard'
 import type { FabricCardData } from './evidenceFacts'
 import type { SupportingEvidence } from './types'
@@ -73,7 +75,11 @@ export default function CitationPanel({ evidence, cards, onClose, selection, onS
             <article>
               <strong>{citationTitle(item)}</strong>
               <EvidenceLocation evidence={item} />
-              <p>{item.text || '这条旧记录只保存了定位信息，没有原文片段。'}</p>
+              <KnowledgeImagePreview asset={item} sourceId={item.source_id} version={item.source_version} />
+              {item.extraction === 'vision' && item.text ? <>
+                <small className="evidence-location">图像识别文本</small>
+                <ReactMarkdown skipHtml allowedElements={['ul', 'ol', 'li', 'p', 'strong', 'em', 'br']} unwrapDisallowed>{item.text}</ReactMarkdown>
+              </> : <p>{item.text || '这条旧记录只保存了定位信息，没有原文片段。'}</p>}
             </article>
           </li>
         ))}

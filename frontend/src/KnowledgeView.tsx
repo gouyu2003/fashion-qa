@@ -8,6 +8,8 @@ import {
 } from './api'
 import type { ChunkPage, KnowledgeChunk, KnowledgeSource } from './types'
 import KnowledgeSearch from './KnowledgeSearch'
+import KnowledgeImagePreview from './KnowledgeImagePreview'
+import { evidencePosition } from './EvidenceLocation'
 import { FabricCard } from './FabricCard'
 import { documentKind, hasTrendFacts, parseFabric, parseTrend } from './evidenceFacts'
 import type { DocumentKind } from './evidenceFacts'
@@ -16,6 +18,7 @@ const STATUS = { importing: '处理中', ready: '可用', failed: '导入失败'
 const STATUS_COLOR = { importing: 'processing', ready: 'success', failed: 'error' } as const
 const KIND_LABEL: Record<DocumentKind, string> = { trend: '趋势资料', fabric: '面料卡', other: '其他资料' }
 const KIND_COLOR: Record<DocumentKind, string> = { trend: 'blue', fabric: 'green', other: 'default' }
+const ACCEPTED_FILES = '.txt,.md,.csv,.xlsx,.docx,.pdf,.png,.jpg,.jpeg,.webp'
 
 function formatSize(bytes?: number) {
   if (!bytes) return undefined
@@ -48,13 +51,15 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
   const [chunks, setChunks] = useState<ChunkPage>()
   const [chunksLoading, setChunksLoading] = useState(false)
   const [previewError, setPreviewError] = useState('')
+  const [pollError, setPollError] = useState('')
   const [page, setPage] = useState(1)
 
   const openSource = useCallback(async (sourceId: string) => {
     try {
       const selected = await getKnowledgeSource(sourceId)
       setDetail(selected)
-      setVersion(selected.current_version ?? selected.versions[0]?.version)
+      setVersion(selected.versions.find(entry => entry.status === 'importing')?.version
+        ?? selected.current_version ?? selected.versions[0]?.version)
       setPage(1)
       setFileTerm('')
       setFileKind('all')
@@ -86,7 +91,8 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
         const selected = await getKnowledgeSource(first.source_id).catch(() => undefined)
         if (!controller.signal.aborted && selected) {
           setDetail(selected)
-          setVersion(selected.current_version ?? selected.versions[0]?.version)
+          setVersion(selected.versions.find(entry => entry.status === 'importing')?.version
+            ?? selected.current_version ?? selected.versions[0]?.version)
         }
       }
     })
@@ -97,6 +103,46 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
 
   const selectedVersion = detail?.versions.find((entry) => entry.version === version)
   const selectedReady = selectedVersion?.status === 'ready'
+  const importing = selectedVersion?.status === 'importing' ? selectedVersion
+    : detail?.versions.find(entry => entry.status === 'importing')
+  const importingVersion = importing?.version
+  const sourceId = detail?.source_id
+  useEffect(() => {
+    setPollError('')
+    if (!sourceId || importingVersion === undefined) return
+    const controller = new AbortController()
+    let timer: number
+    let failures = 0
+    async function poll() {
+      try {
+        const next = await getKnowledgeSource(sourceId!, controller.signal)
+        if (controller.signal.aborted) return
+        failures = 0
+        setPollError('')
+        setDetail(next)
+        setItems(previous => previous.map(item => item.source_id === sourceId ? next : item))
+        const updated = next.versions.find(entry => entry.version === importingVersion)
+        if (updated?.status === 'ready') {
+          setNotice(`已导入「${next.name}」版本 ${updated.version}。`)
+          void onChanged().catch(() => setError('资料已导入，刷新页面后可更新问答选项。'))
+        } else if (updated?.status === 'importing') {
+          timer = window.setTimeout(poll, 1000)
+        }
+      } catch (reason) {
+        if (controller.signal.aborted) return
+        if (reason instanceof KnowledgeImportError && [401, 403, 404].includes(reason.httpStatus ?? 0)) {
+          setPollError(reason.message)
+          return
+        }
+        failures += 1
+        setPollError('暂时无法读取导入进度，正在重试。')
+        timer = window.setTimeout(poll, Math.min(1000 * 2 ** failures, 10000))
+      }
+    }
+    timer = window.setTimeout(poll, 500)
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [sourceId, importingVersion, onChanged])
+
   useEffect(() => {
     setChunks(undefined)
     setPreviewError('')
@@ -139,7 +185,8 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
         kind: facts?.kind ?? documentKind(filename),
         publisher: facts?.publisher,
         season: facts?.season,
-        indexed: fromChunks.includes(filename),
+        asset: file,
+        indexed: Boolean(file) || fromChunks.includes(filename),
       }
     })
   }, [selectedVersion, chunkItems, docFacts])
@@ -156,6 +203,17 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
     setNotice('')
     try {
       const imported = await importKnowledge(name.trim(), files, targetId)
+      if (imported.import_version !== undefined) {
+        setItems(current => [imported, ...current.filter(item => item.source_id !== imported.source_id)])
+        setDetail(imported)
+        setVersion(imported.import_version)
+        setPage(1)
+        setFileTerm('')
+        setFileKind('all')
+        resetImport()
+        setImportOpen(false)
+        return
+      }
       await refresh(imported.source_id)
       await onChanged()
       setNotice(`已导入「${imported.name}」版本 ${imported.current_version}。`)
@@ -194,31 +252,37 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
 
   function renderChunk(chunk: KnowledgeChunk) {
     const kind = documentKind(chunk.filename, chunk.text)
+    const position = evidencePosition(chunk, true)
+    const image = <KnowledgeImagePreview asset={chunk} sourceId={detail?.source_id} version={version} />
     const location = {
       sourceTitle: chunk.filename, sourceId: detail?.source_id, sourceVersion: version,
-      filename: chunk.filename, lineStart: chunk.line_start, lineEnd: chunk.line_end, headingPath: chunk.heading_path,
+      filename: chunk.filename, lineStart: chunk.location_kind ? undefined : chunk.line_start,
+      lineEnd: chunk.location_kind ? undefined : chunk.line_end, headingPath: chunk.heading_path, recordId: chunk.record_id,
     }
     if (kind === 'fabric') {
       const card = parseFabric(chunk.text, location)
       if (card) return <article className="knowledge-chunk" key={chunk.chunk_id}>
         <div className="knowledge-chunk-head">
           <div><strong>{chunk.filename}</strong>
-            <small>第 {chunk.line_start}–{chunk.line_end} 行{chunk.heading_path.length ? ` · ${chunk.heading_path.join(' / ')}` : ''}</small>
+            {position && <small>{position}</small>}
           </div>
           <Tag color={KIND_COLOR.fabric} variant="filled">面料卡</Tag>
         </div>
+        {image}
         <FabricCard card={card} />
-        <details><summary>查看资料原文</summary><p>{chunk.text}</p></details>
+        <details><summary>{chunk.extraction === 'vision' ? '查看图像识别文本' : '查看资料原文'}</summary><p>{chunk.text}</p></details>
       </article>
     }
     const trend = kind === 'trend' ? parseTrend(chunk.text) : undefined
     return <article className="knowledge-chunk" key={chunk.chunk_id}>
       <div className="knowledge-chunk-head">
         <div><strong>{chunk.filename}</strong>
-          <small>第 {chunk.line_start}–{chunk.line_end} 行{chunk.heading_path.length ? ` · ${chunk.heading_path.join(' / ')}` : ''}</small>
+          {position && <small>{position}</small>}
         </div>
         <Tag color={KIND_COLOR[kind]} variant="filled">{KIND_LABEL[kind]}</Tag>
       </div>
+      {image}
+      {chunk.extraction === 'vision' && <small className="evidence-location">图像识别文本</small>}
       {trend && hasTrendFacts(trend) ? <div className="knowledge-trend">
         <dl>
           {trend.season ? <div><dt>适用季节</dt><dd>{trend.season}</dd></div> : null}
@@ -226,7 +290,7 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
           {trend.publishedAt ? <div><dt>发布日期</dt><dd>{trend.publishedAt}</dd></div> : null}
         </dl>
       </div> : null}
-      {kind === 'trend'
+      {kind === 'trend' && !chunk.location_kind
         ? <div className="knowledge-chunk-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{chunk.text}</ReactMarkdown></div>
         : <p>{chunk.text}</p>}
     </article>
@@ -296,7 +360,12 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
             </div>
 
             {selectedVersion?.error ? <Alert type="error" message={selectedVersion.error.code} description={selectedVersion.error.message} /> : null}
-            {detail.versions.some(entry => entry.status === 'importing') ? <p className="knowledge-detail-note">{readOnly ? '资料正在导入。' : '正在导入，完成后可删除此资料。'}</p> : null}
+            {importing && <p className="knowledge-detail-note" role="status">
+              版本 {importing.version} 正在导入
+              {importing.total_files !== undefined && ` · 已处理 ${importing.processed_files ?? 0} / ${importing.total_files} 个文件`}
+              {importing.total_files !== undefined && importing.processed_files === importing.total_files && ' · 正在建立索引'}
+            </p>}
+            {pollError && <Alert type="warning" message={pollError} />}
 
             <div className="knowledge-facts" aria-label="版本索引状态">
               <div><span>版本</span><strong>{version ?? '—'}</strong></div>
@@ -324,8 +393,13 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
                     <small>
                       {[file.season ? `季节 ${file.season}` : undefined, file.publisher ? `发布方 ${file.publisher}` : undefined, file.size].filter(Boolean).join(' · ') || '未记录季节与发布方'}
                     </small>
+                    {file.asset?.warnings?.length ? <details>
+                      <summary>{file.asset.warnings.length} 条解析提示</summary>
+                      <ul>{file.asset.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
+                    </details> : null}
                   </div>
                   <div className="knowledge-file-side">
+                    {file.asset && <KnowledgeImagePreview key={version} asset={file.asset} sourceId={detail.source_id} version={version} compact />}
                     <Tag color={KIND_COLOR[file.kind]} variant="filled">{KIND_LABEL[file.kind]}</Tag>
                     {file.indexed ? <Tag>已索引</Tag> : null}
                   </div>
@@ -354,7 +428,7 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
 
       {!readOnly && <><Drawer title="导入资料" open={importOpen} size="min(460px, 100vw)" onClose={() => setImportOpen(false)} destroyOnHidden>
         <div className="knowledge-import-form">
-          <p>导入中文、英文或混合的 UTF-8 TXT/MD 文件。每份资料可包含多个文件，用同一组材料进行问答。</p>
+          <p>支持 TXT、MD、CSV、XLSX、DOCX、PDF 和 PNG、JPG、JPEG、WEBP 图片。启用视觉解析时，图片和扫描页会发送至百炼识别。</p>
           <label>导入目标
             <Select aria-label="导入目标" value={targetId ?? 'new'} disabled={locked}
               options={[{ value: 'new', label: '创建新资料' }, ...items.map((item) => ({ value: item.source_id, label: `${item.name}：导入新版本` }))]}
@@ -362,9 +436,9 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
           </label>
           {!targetId ? <label>资料名称<Input aria-label="知识源名称" maxLength={100} value={name}
             onChange={(event) => setName(event.target.value)} disabled={locked} /></label> : <p>新版本需上传整套文件；已有版本继续保留。</p>}
-          <label>材料文件<input key={inputKey} type="file" aria-label="材料文件" accept=".txt,.md" multiple disabled={locked}
+          <label>材料文件<input key={inputKey} type="file" aria-label="材料文件" accept={ACCEPTED_FILES} multiple disabled={locked}
             onChange={(event) => setFiles(Array.from(event.target.files ?? []))} /></label>
-          <small>最多 50 个文件；单文件 2 MiB；总计 10 MiB。</small>
+          <small>最多 50 个文件。单文件 20 MiB，总计 100 MiB。</small>
           {files.length > 0 ? <ul>{files.map((file, i) => <li key={i}>{file.name} · {(file.size / 1024).toFixed(1)} KiB</li>)}</ul> : null}
           {error && importOpen ? <Alert type="error" showIcon message="导入失败" description={error} /> : null}
           <Button type="primary" block loading={busy} disabled={locked || !files.length || (!targetId && !name.trim())} onClick={handleImport}>

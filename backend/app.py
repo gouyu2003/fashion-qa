@@ -117,6 +117,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        app.state.knowledge_store.close()
         del app.state.run_service
         del app.state.knowledge_store
         del app.state.system_store

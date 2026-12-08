@@ -36,7 +36,7 @@ def test_parser_is_deterministic_and_locations_match_normalized_original():
 
 
 @pytest.mark.parametrize("files,code", [
-    ([("a.pdf", b"text")], "unsupported_format"),
+    ([("a.rtf", b"text")], "unsupported_format"),
     ([("a.txt", b"")], "empty_or_binary"),
     ([("a.txt", b"\xff")], "invalid_encoding"),
     ([("a.md", b"# Heading only")], "no_content"),
@@ -129,7 +129,8 @@ def test_user_corpus_cli_requires_a_question(capsys):
 
 
 def test_total_size_and_chunk_limits_are_reported(store, monkeypatch):
-    result = store.import_files("system", "Large", [(f"{i}.txt", b"x" * MAX_FILE_BYTES) for i in range(6)])
+    monkeypatch.setattr("src.knowledge.corpus.MAX_TOTAL_BYTES", 1024)
+    result = store.import_files("system", "Large", [(f"{i}.txt", b"x" * 200) for i in range(6)])
     assert result["versions"][0]["error"]["code"] == "total_too_large"
     monkeypatch.setattr("src.knowledge.corpus.MAX_CHUNKS", 1)
     result = store.import_files("system", "Chunks", [("a.txt", b"First fact.\n\nSecond fact.")])

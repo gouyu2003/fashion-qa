@@ -4,6 +4,7 @@ import { searchKnowledge } from './api'
 import type { SearchResults } from './api'
 import { EmbeddingIndexControl, RetrievalMode } from './RetrievalMode'
 import type { RetrievalMode as Mode } from './types'
+import { evidencePosition } from './EvidenceLocation'
 
 export default function KnowledgeSearch({ sourceId, version, readOnly = false }: { sourceId: string; version: number; readOnly?: boolean }) {
   const [query, setQuery] = useState('')
@@ -38,7 +39,7 @@ export default function KnowledgeSearch({ sourceId, version, readOnly = false }:
       <p>版本 {result.version} · {result.retrieval_mode ?? mode} · {result.score_type ?? 'BM25'} 排序 · 命中 {result.items.length} 条</p>
       {!result.items.length && <Empty description="没有匹配片段，可调整检索问题。" />}
       {result.items.map((item, index) => <article className="knowledge-chunk" key={item.chunk_id ?? index}>
-        <strong>#{index+1} · {item.filename ?? item.source_title}{item.line_start != null ? ` · 第 ${item.line_start}–${item.line_end} 行` : ''}</strong>
+        <strong>#{index+1} · {[item.filename ?? item.source_title, evidencePosition(item, true)].filter(Boolean).join(' · ')}</strong>
         <small>相关性 {item.relevance_score.toPrecision(4)}</small><p>{item.text}</p>
       </article>)}
     </>}

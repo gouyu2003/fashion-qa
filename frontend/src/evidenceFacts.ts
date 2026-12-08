@@ -11,6 +11,7 @@ export interface DocumentLocation {
   lineStart?: number
   lineEnd?: number
   headingPath?: string[]
+  recordId?: string
 }
 
 export interface FabricCardData extends DocumentLocation {
@@ -72,7 +73,7 @@ export function documentKind(filename?: string, text = ''): DocumentKind {
   const hint = `${filename ?? ''}`
   if (/面料|FAB[-_ ]?\d{3}/i.test(hint)) return 'fabric'
   if (/趋势|关键色|trend|color|colour/i.test(hint)) return 'trend'
-  if (/\*\*\s*卡号\s*\*\*/i.test(text) && /\*\*\s*(?:面料名称|面料)\s*\*\*/i.test(text)) return 'fabric'
+  if (field(text, ['卡号', '货号', '款号', '料号']) && field(text, ['面料名称', '面料', '品名'])) return 'fabric'
   if (field(text, ['发布方']) || field(text, ['适用季节'])) return 'trend'
   return 'other'
 }
@@ -87,14 +88,15 @@ export function careStatusOf(care?: string): CareStatus {
 }
 
 export function parseFabric(text: string, location: DocumentLocation): FabricCardData | undefined {
-  const code = plain(field(text, ['卡号', '款号', '料号']))
+  const code = plain(field(text, ['卡号', '款号', '料号', '货号']))
   const name = plain(field(text, ['面料名称', '面料', '品名']))
   if (!code || !name) return undefined
   const care = plain(field(text, ['洗护条件', '洗护', '护理方式']))
   const simulated = /模拟数据|模拟面料卡|Demo\s*模拟|示例数据/i.test(`${text} ${location.filename ?? ''}`)
+  const key = `${location.sourceId ?? location.sourceTitle}:${location.sourceVersion ?? ''}:${location.filename ?? ''}:${code}`
   return {
     ...location,
-    key: `${location.sourceId ?? location.sourceTitle}:${location.sourceVersion ?? ''}:${location.filename ?? ''}:${code}`,
+    key: location.recordId ? JSON.stringify([key, location.recordId]) : key,
     code,
     name,
     color: plain(field(text, ['颜色', '色号'])),
@@ -162,9 +164,10 @@ export function collectFabricCards(evidence: Array<Partial<SupportingEvidence>> 
       sourceId: item.source_id,
       sourceVersion: item.source_version,
       filename: item.filename,
-      lineStart: item.line_start,
-      lineEnd: item.line_end,
+      lineStart: item.location_kind ? undefined : item.line_start,
+      lineEnd: item.location_kind ? undefined : item.line_end,
       headingPath: item.heading_path,
+      recordId: item.record_id,
     }
     const parsed = parseFabric(text, location)
     if (!parsed) continue

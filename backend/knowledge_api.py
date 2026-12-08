@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from typing import Annotated
 import os
+from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from src.knowledge.corpus import MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, ImportFailure
+from src.knowledge.corpus import BACKGROUND_SUFFIXES, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, ImportFailure
 from src.knowledge.embedding import EmbeddingError, RetrievalMode, index_status, start_index
 from src.knowledge.store import KnowledgeStore, embedding_root
 from src.runtime.system import DEFAULT_CATALOG_PATH, lexical_retriever, pin_source_embedding, resolve_system, retriever_from_snapshot
@@ -91,14 +92,17 @@ def get_store(request: Request) -> KnowledgeStore:
     return request.app.state.knowledge_store
 
 
-def import_result(result: dict):
-    if result["status"] == "failed":
-        version = result["versions"][0]
+def import_result(result: dict, *, background: bool):
+    requested = result.get('import_version')
+    version = next(v for v in result['versions'] if requested is None or v['version'] == requested)
+    if version["status"] == "failed":
         return JSONResponse(status_code=422, content={"detail": {
             "source_id": result["source_id"], "version": version["version"],
             **version["error"],
         }})
-    return result
+    if background:
+        return JSONResponse(status_code=202, content=result)
+    return {key: value for key, value in result.items() if key != 'import_version'}
 
 
 def upload_files(files: list[UploadFile]) -> list[tuple[str, bytes]]:
@@ -116,12 +120,26 @@ def upload_files(files: list[UploadFile]) -> list[tuple[str, bytes]]:
     return loaded
 
 
+def import_materials(request: Request, name: str | None, files: list[UploadFile], source_id: str | None = None):
+    store = get_store(request)
+    loaded = upload_files(files)
+    background = any(Path(filename).suffix.lower() in BACKGROUND_SUFFIXES for filename, _ in loaded)
+    if background:
+        return import_result(store.import_in_background(scope(), name, loaded, source_id), background=True)
+    return import_result(store.import_files(scope(), name, loaded, source_id, report_version=True), background=False)
+
+
+def upload_error(exc: ImportFailure) -> HTTPException:
+    status = {'source_not_found': 404, 'imports_busy': 409}.get(exc.code, 422)
+    return HTTPException(status_code=status, detail={'code': exc.code, 'message': str(exc)})
+
+
 @router.post("/sources")
 def create_source(request: Request, name: Annotated[str, Form()], files: Annotated[list[UploadFile], File()]):
     try:
-        return import_result(get_store(request).import_files(scope(), name, upload_files(files)))
+        return import_materials(request, name, files)
     except ImportFailure as exc:
-        raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)}) from exc
+        raise upload_error(exc) from exc
 
 
 @router.get("/sources")
@@ -150,10 +168,9 @@ def delete_source(source_id: str, request: Request):
 @router.post("/sources/{source_id}/versions")
 def add_version(source_id: str, request: Request, files: Annotated[list[UploadFile], File()]):
     try:
-        return import_result(get_store(request).import_files(scope(), None, upload_files(files), source_id))
+        return import_materials(request, None, files, source_id)
     except ImportFailure as exc:
-        raise HTTPException(status_code=404 if exc.code == "source_not_found" else 422,
-                            detail={"code": exc.code, "message": str(exc)}) from exc
+        raise upload_error(exc) from exc
 
 
 @router.get("/sources/{source_id}/versions/{version}/chunks")
@@ -164,3 +181,15 @@ def source_chunks(source_id: str, version: int, request: Request,
     except ImportFailure as exc:
         raise HTTPException(status_code=404 if exc.code in {"source_not_found", "version_not_ready"} else 422,
                             detail={"code": exc.code, "message": str(exc)}) from exc
+
+
+@router.get('/sources/{source_id}/versions/{version}/files/{filename}', response_class=FileResponse)
+def source_image(source_id: str, version: int, filename: str, request: Request, thumbnail: bool = False):
+    try:
+        asset, media_type = get_store(request).image_asset(scope(), source_id, version, filename, thumbnail)
+    except ImportFailure as exc:
+        raise HTTPException(status_code=404, detail='图片不存在或该版本尚不可用。') from exc
+    return FileResponse(asset, media_type=media_type, headers={
+        'Cache-Control': 'private, no-store, no-transform',
+        'X-Content-Type-Options': 'nosniff',
+    })

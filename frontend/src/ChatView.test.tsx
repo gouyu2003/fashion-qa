@@ -246,6 +246,31 @@ describe('continuous chat', () => {
     await waitFor(() => expect(trigger).toHaveFocus())
   })
 
+  it('shows a versioned image and its recognized text in the citation panel', async () => {
+    const filename = 'AB123 吊卡.png'
+    const assistant: ChatMessage = {
+      ...message('a', '克重为 195 g/m²。[1]'),
+      result: {
+        verified: true,
+        supporting_evidence: [{ sq_id: 'sq_1', text: '- **克重** 195 g/m²', source_title: filename,
+          source_id: 'user_sample', source_version: 2, filename, asset_filename: filename,
+          media_type: 'image/png', location_kind: 'image', extraction: 'vision' }],
+      },
+    }
+    vi.mocked(getChatMessages).mockResolvedValue({ items: [assistant] })
+    show('/chat/a')
+    const marker = await screen.findByRole('button', { name: /^引用 1/ })
+    fireEvent.click(marker)
+    expect(await screen.findByText('图像识别文本')).toBeInTheDocument()
+    expect(screen.getByText('克重', { selector: 'strong' })).toBeInTheDocument()
+    const thumb = screen.getByRole('button', { name: `放大原图 ${filename}` })
+    const url = `/api/v1/knowledge/sources/user_sample/versions/2/files/${encodeURIComponent(filename)}`
+    expect(within(thumb).getByRole('img')).toHaveAttribute('src', `${url}?thumbnail=true`)
+    fireEvent.click(thumb)
+    const title = await screen.findByText(`原图预览 · ${filename}`)
+    expect(title.closest('[role="dialog"]')?.querySelector('img')).toHaveAttribute('src', url)
+  })
+
   it('opens the fabric matrix, compact cards and modal, then jumps to the cited original', async () => {
     const fab001 = `# 模拟面料卡 FAB-001
 

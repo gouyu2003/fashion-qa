@@ -2,14 +2,23 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import closing
+from io import BytesIO
+from threading import Event
+from time import monotonic, sleep
+from urllib.parse import quote
 
 import pytest
+from fastapi.testclient import TestClient as Browser
 from fixture_http import AdminClient as TestClient
 from langchain_core.messages import AIMessage
 
 from backend.app import app
+from scripts.http_session import login_client
+from src.knowledge.corpus import ImportFailure
 from src.runtime.service import RunService
 from src.runtime.sqlite_repository import SQLiteRunRepository
+from test_multiformat_knowledge import image_bytes
 
 FILES = [("files", ("people.md", b"# People\n\nMara Vale founded Cedar Institute.", "text/markdown")),
          ("files", ("institute.txt", b"Cedar Institute is located in Northbridge.", "text/plain"))]
@@ -155,12 +164,149 @@ def test_import_accepts_fifty_files_but_rejects_the_fifty_first(client):
     assert client.get(f"/api/v1/knowledge/sources/{source_id}").json()["current_version"] == 2
 
 
-def test_upload_still_rejects_files_over_the_combined_size_limit(client):
-    content = b"x" * (2 * 1024 * 1024)
+def test_upload_still_rejects_files_over_the_combined_size_limit(client, monkeypatch):
+    monkeypatch.setattr('backend.knowledge_api.MAX_TOTAL_BYTES', 1024)
+    monkeypatch.setattr('src.knowledge.corpus.MAX_TOTAL_BYTES', 1024)
+    content = b"x" * 200
     files = [("files", (f"note-{i}.txt", content)) for i in range(6)]
     rejected = client.post("/api/v1/knowledge/sources", data={"name": "Oversized notes"}, files=files)
     assert rejected.status_code == 422
     assert rejected.json()["detail"]["code"] == "total_too_large"
+
+
+@pytest.mark.parametrize('suffix', ['doc', 'xls'])
+def test_legacy_office_upload_explains_required_conversion(client, suffix):
+    response = client.post('/api/v1/knowledge/sources', data={'name': '旧表'},
+                           files={'files': (f'test.{suffix}', b'old binary')})
+    assert response.status_code == 422
+    assert '另存为 .docx/.xlsx' in response.json()['detail']['message']
+
+
+def test_upload_refuses_an_oversized_file(client, monkeypatch):
+    monkeypatch.setattr('backend.knowledge_api.MAX_FILE_BYTES', 16)
+    monkeypatch.setattr('src.knowledge.corpus.MAX_FILE_BYTES', 16)
+    response = client.post('/api/v1/knowledge/sources', data={'name': '大文件'},
+                           files={'files': ('big.txt', b'x' * 17)})
+    assert response.status_code == 422
+    assert response.json()['detail']['code'] == 'file_too_large'
+
+
+def await_result(read):
+    deadline = monotonic() + 8
+    while monotonic() < deadline:
+        result = read()
+        if result is not None:
+            return result
+        sleep(0.025)
+    pytest.fail('后台状态未在期限内就绪')
+
+
+def test_member_can_open_versioned_image_from_chat(client, monkeypatch):
+    from PIL import Image
+
+    release = Event()
+    vision_entered = Event()
+    filename = '吊卡 AB123.png'
+    original = image_bytes()
+
+    def vision(_self, raw, mime):
+        assert raw == original and mime == 'image/png'
+        vision_entered.set()
+        assert release.wait(8)
+        return '- **卡号** AB123\n- **面料名称** 棉麻\n- **克重** 195 g/m²'
+
+    monkeypatch.setattr('src.knowledge.vision.VisionReader.__call__', vision)
+    url = '/api/v1/knowledge/sources'
+    upload = client.post(url, data={'name': '吊卡资料'}, files=[
+        ('files', ('a.txt', b'Care instructions for general fabrics.')),
+        ('files', (filename, original)),
+    ])
+    try:
+        assert upload.status_code == 202
+        assert vision_entered.wait(5)
+        accepted = upload.json()
+        version = accepted['import_version']
+        source = f"{url}/{accepted['source_id']}"
+        asset = f'{source}/versions/{version}/files/{quote(filename)}'
+        assert client.get(asset).status_code == 404
+        app.state.knowledge_store.recover_interrupted()
+        assert client.get(source).json()['versions'][0]['processed_files'] == 1
+        assert client.get(source).json()['versions'][0]['status'] == 'importing'
+    finally:
+        release.set()
+
+    def ready_version():
+        current = client.get(source).json()['versions'][0]
+        return current if current['status'] != 'importing' else None
+
+    ready = await_result(ready_version)
+    assert ready['status'] == 'ready', ready
+    assert ready['processed_files'] == ready['total_files'] == 2
+    assert client.get(asset).content == original
+    thumbnail = client.get(f'{asset}?thumbnail=true')
+    with Image.open(BytesIO(thumbnail.content)) as image:
+        assert image.width == 480
+
+    class Router:
+        def invoke(self, prompt):
+            return AIMessage(content=json.dumps({'intent': 'standalone', 'resolved_question': 'AB123 克重',
+                'knowledge_question': 'AB123 克重', 'general_question': '', 'clarification': '', 'used_message_ids': []}))
+
+    class FabricPlanner:
+        def invoke(self, prompt):
+            return AIMessage(content=json.dumps({'sub_questions': [
+                {'id': 'sq_1', 'question': 'AB123 克重', 'keywords': ['AB123'], 'depends_on': []}],
+                'retrieval_strategy': 'sequential'}))
+
+    class FabricValidator(ValidatorLLM):
+        def invoke(self, prompt):
+            result = json.loads(super().invoke(prompt).content)
+            result['answer'] = '195 g/m²'
+            return AIMessage(content=json.dumps(result))
+
+    monkeypatch.setattr('src.llm.build_chat_model', lambda *_: Router())
+    monkeypatch.setattr('src.agents.planner.default_llm', lambda *_: FabricPlanner())
+    monkeypatch.setattr('src.agents.answer_validator.default_llm', lambda *_: FabricValidator())
+    systems = client.post('/api/v1/systems', json={'name': '吊卡问答', 'description': '',
+        'workflow_id': 'multi_hop_qa_fixed', 'source_id': accepted['source_id'], 'source_version': version})
+    assert systems.status_code == 201, systems.text
+    system_id = systems.json()['system_id']
+    assert client.post(f'/api/v1/systems/{system_id}/versions', json={'expected_revision': 1}).status_code == 200
+
+    with closing(Browser(app, base_url='http://localhost:8100', client=('127.0.0.1', 50001))) as member:
+        assert member.get(asset).status_code == 401
+        login_client(member, 'user', 'user123')
+        preview = member.get(asset)
+        assert preview.status_code == 200 and preview.headers['content-type'] == 'image/png'
+        assert preview.headers['cache-control'] == 'private, no-store, no-transform'
+        assert member.get(f'{source}/versions/{version}/files/a.txt').status_code == 404
+        assert member.get(f'{source}/versions/{version}/files/folder%5C{quote(filename)}').status_code == 404
+        assert member.post(f'{source}/versions', files=FILES).status_code == 403
+        chat = member.post('/api/v1/conversations', json={'system_id': system_id, 'system_version': 'v1',
+            'client_request_id': 'fabric-chat'})
+        assert chat.status_code == 201, chat.text
+        messages = f"/api/v1/conversations/{chat.json()['conversation_id']}/messages"
+        assert member.post(messages, json={'question': 'AB123 克重', 'client_request_id': 'fabric-first'}).status_code == 202
+
+        def finished_message():
+            items = member.get(messages).json()['items']
+            return items[-1] if items and items[-1]['status'] in {'completed', 'failed'} else None
+
+        completed = await_result(finished_message)
+        evidence = next(item for item in completed['result']['supporting_evidence'] if item.get('asset_filename'))
+        assert evidence['source_id'] == accepted['source_id']
+        assert evidence['source_version'] == version
+        assert evidence['asset_filename'] == filename and evidence['extraction'] == 'vision'
+        assert 'original_name' not in evidence
+
+        monkeypatch.setattr('src.knowledge.vision.VisionReader.__call__',
+                            lambda *_: (_ for _ in ()).throw(ImportFailure('vision_disabled', '视觉解析未启用。')))
+        failed = client.post(f'{source}/versions', files={'files': (filename, original)})
+        assert failed.status_code == 202
+        assert await_result(ready_version)['error']['code'] == 'vision_disabled'
+        assert client.get(source).json()['current_version'] == version
+        assert member.get(asset).content == original
+        assert member.get(messages).json()['items'][-1]['result']['supporting_evidence'] == completed['result']['supporting_evidence']
 
 
 def test_failed_version_has_an_id_and_keeps_last_ready_version(client):

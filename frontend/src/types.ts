@@ -77,7 +77,21 @@ export interface SourceOption {
   version_details?: Array<{ version: number; file_count: number; chunk_count: number }>
 }
 
-export interface KnowledgeChunk {
+export interface KnowledgeAsset {
+  media_type?: string
+  asset_filename?: string
+}
+
+interface DocumentPosition extends KnowledgeAsset {
+  location_kind?: 'row' | 'page' | 'section' | 'image'
+  record_id?: string
+  sheet_name?: string
+  row_number?: number
+  page_number?: number
+  extraction?: 'vision'
+}
+
+export interface KnowledgeChunk extends DocumentPosition {
   text: string
   document_id: string
   chunk_id: string
@@ -98,7 +112,9 @@ export interface KnowledgeVersion {
   chunk_count?: number
   parser_version?: string
   index_version?: string
-  files?: Array<{ filename: string; size_bytes: number; sha256: string }>
+  files?: Array<KnowledgeAsset & { filename: string; size_bytes: number; sha256: string; warnings?: string[] }>
+  processed_files?: number
+  total_files?: number
   error: { code: string; message: string } | null
 }
 
@@ -110,6 +126,7 @@ export interface KnowledgeSource {
   file_count: number
   chunk_count: number
   versions: KnowledgeVersion[]
+  import_version?: number
 }
 
 export interface ChunkPage {
@@ -119,7 +136,7 @@ export interface ChunkPage {
   offset: number
 }
 
-export interface EvidenceLocation {
+export interface EvidenceLocation extends DocumentPosition {
   evidence_id?: string
   source_version?: number
   document_id?: string

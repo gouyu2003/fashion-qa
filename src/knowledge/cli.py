@@ -10,17 +10,24 @@ from typing import Sequence
 from dotenv import load_dotenv
 
 from src.config_loader import load_json
-from src.knowledge.corpus import MAX_FILE_BYTES, ImportFailure
+from src.knowledge.corpus import MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, ImportFailure
 from src.knowledge.store import KnowledgeStore
 from src.runtime.system import DEFAULT_CATALOG_PATH
 
 
 def read_files(paths: Sequence[str]) -> list[tuple[str, bytes]]:
     files = []
+    if len(paths) > MAX_FILES:
+        return [(Path(value).name, b'') for value in paths[:MAX_FILES + 1]]
+    remaining = MAX_TOTAL_BYTES + 1
     for value in paths:
         path = Path(value)
         with path.open("rb") as file:
-            files.append((path.name, file.read(MAX_FILE_BYTES + 1)))
+            raw = file.read(min(MAX_FILE_BYTES + 1, remaining))
+        files.append((path.name, raw))
+        remaining -= len(raw)
+        if remaining == 0:
+            break
     return files
 
 
@@ -29,7 +36,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     load_dotenv()
-    parser = argparse.ArgumentParser(description="导入英文 UTF-8 TXT/MD 知识源")
+    parser = argparse.ArgumentParser(description="导入 TXT、MD、CSV、XLSX、DOCX、PDF 和图片知识源")
     parser.add_argument("--system-config", default=None)
     parser.add_argument("--knowledge-dir", default=None)
     commands = parser.add_subparsers(dest="command", required=True)

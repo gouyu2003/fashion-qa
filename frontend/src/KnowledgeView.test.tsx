@@ -84,6 +84,39 @@ describe('KnowledgeView', () => {
     expect(onChanged).toHaveBeenCalledOnce()
   })
 
+  it('polls the submitted version and opens its authenticated original image', async () => {
+    const asset = { filename: '吊卡 AB123.png', asset_filename: '吊卡 AB123.png', media_type: 'image/png' }
+    const importing: KnowledgeSource = { ...source, status: 'importing', import_version: 3, versions: [
+      { version: 3, status: 'importing', created_at: 'now', total_files: 1, processed_files: 0, error: null },
+      ...source.versions,
+    ] }
+    const ready: KnowledgeSource = { ...source, current_version: 3, versions: [
+      { version: 3, status: 'ready', created_at: 'now', files: [{ ...asset, size_bytes: 100, sha256: 'hash' }], error: null },
+      ...source.versions,
+    ] }
+    const onChanged = vi.fn().mockResolvedValue(undefined)
+    vi.mocked(importKnowledge).mockResolvedValue(importing)
+    render(<KnowledgeView disabled={false} onChanged={onChanged} onUse={vi.fn()} />)
+    await openImport()
+    vi.mocked(getKnowledgeSource).mockResolvedValue(ready)
+    vi.mocked(getKnowledgeChunks).mockResolvedValue({
+      ...chunks, items: [{ ...chunks.items[0], ...asset, text: '- **卡号** AB123', location_kind: 'image', extraction: 'vision' }],
+    })
+    fireEvent.change(screen.getByRole('textbox', { name: '知识源名称' }), { target: { value: '面料吊卡' } })
+    fireEvent.change(screen.getByLabelText('材料文件'), { target: { files: [new File(['png'], asset.filename)] } })
+    fireEvent.click(screen.getByRole('button', { name: '导入材料' }))
+    expect(await screen.findByText(/已处理 0 \/ 1 个文件/)).toBeInTheDocument()
+    expect(await screen.findByText('已导入「English notes」版本 3。')).toBeInTheDocument()
+    expect(onChanged).toHaveBeenCalledOnce()
+    const thumb = within(screen.getByLabelText('文件清单')).getByRole('button', { name: `放大原图 ${asset.filename}` })
+    expect(within(thumb).getByRole('img').getAttribute('src')).toContain('/versions/3/files/')
+    fireEvent.click(thumb)
+    const title = await screen.findByText(`原图预览 · ${asset.filename}`)
+    const dialog = title.closest<HTMLElement>('[role="dialog"]')!
+    expect(dialog.querySelector('img')).toHaveAttribute('src',
+      `/api/v1/knowledge/sources/user_notes/versions/3/files/${encodeURIComponent(asset.filename)}`)
+  })
+
   it('shows import failure and prevents use of a failed version', async () => {
     const failed: KnowledgeSource = { ...source, status: 'failed', current_version: null,
       versions: [{ version: 1, status: 'failed', created_at: 'now', error: { code: 'invalid_encoding', message: '请使用 UTF-8 编码' } }] }

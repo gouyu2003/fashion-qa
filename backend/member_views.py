@@ -2,6 +2,7 @@
 from datetime import datetime
 
 from pydantic import BaseModel
+from src.knowledge.corpus import EXTRA_LOCATION_FIELDS
 
 from src.runtime.chat_context import ROUTING_RETRY_MESSAGE
 from src.runtime.models import RunStatus
@@ -38,7 +39,7 @@ def answer_view(state):
         result['supporting_evidence'] = [
             pick(item, 'sq_id', 'text', 'source_title', 'source_id', 'source_version', 'source_paragraph',
                  'evidence_id', 'document_id', 'chunk_id', 'filename', 'heading_path',
-                 'line_start', 'line_end', 'char_start', 'char_end')
+                 'line_start', 'line_end', 'char_start', 'char_end', *EXTRA_LOCATION_FIELDS)
             for item in state['supporting_evidence']
         ]
     return result

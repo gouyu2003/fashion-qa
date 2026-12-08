@@ -12,6 +12,7 @@ import type {
   ExperimentOption,
   ManagedSystem, SystemDocument, SystemDraftFields, RunSelection, RetrievalMode,
   AgentTemplate,
+  EvidenceChunk,
 } from './types'
 
 import { accountStorageKey, apiFetch as fetch, sessionSignal } from './sessionApi'
@@ -361,7 +362,7 @@ export function buildEmbeddingIndex(sourceId: string, version?: number): Promise
 
 export interface SearchResults { query: string; source_id: string; version: number; index_version: string; tokenizer: string; top_k: number;
   retrieval_mode?: RetrievalMode; score_type?: string;
-  items: { chunk_id?: string; text: string; filename?: string; source_title: string; line_start?: number; line_end?: number; relevance_score: number }[] }
+  items: EvidenceChunk[] }
 export function searchKnowledge(sourceId: string, version: number, query: string, topK: number, signal?: AbortSignal, mode?: RetrievalMode): Promise<SearchResults> {
   return knowledgeJson(`${API_PREFIX}/knowledge/sources/${encodeURIComponent(sourceId)}/versions/${version}/search`, {
     method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, top_k: topK, retrieval_mode: mode }),

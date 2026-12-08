@@ -15,6 +15,7 @@ from src.agents.structured_output import invoke_json, ERROR_LABELS, InvalidCitat
 from src.config_loader import load_agent_configs
 from src.llm_usage import LLMUsageCollector
 from src.state import AgentState
+from src.knowledge.corpus import EXTRA_LOCATION_FIELDS
 
 AGENT_ID = "answer_validator_v0"
 FAILURE_TYPES = ("none", "insufficient", "conflict")
@@ -71,8 +72,12 @@ def build_prompt(state: AgentState, system_prompt: str, *, expert_mode: bool = F
         lines.append(f"[{group['sq_id']}] sufficiency={group.get('sufficiency')}")
         for chunk in group.get("chunks", []):
             text = chunk["text"][:MAX_EVIDENCE_CHARS]
-            location = (f"chunk_id={chunk['chunk_id']}; lines {chunk['line_start']}-{chunk['line_end']}"
-                        if chunk.get("chunk_id") else f"#{chunk.get('source_paragraph', '?')}")
+            if chunk.get('location_kind'):
+                section = ' / '.join(chunk.get('heading_path', []))
+                location = f"chunk_id={chunk['chunk_id']}; {section}" if section else f"chunk_id={chunk['chunk_id']}"
+            else:
+                location = (f"chunk_id={chunk['chunk_id']}; lines {chunk['line_start']}-{chunk['line_end']}"
+                            if chunk.get("chunk_id") else f"#{chunk.get('source_paragraph', '?')}")
             lines.append(f"  - ({chunk['source_title']} {location}) {text}")
             reference = {'sq_id': group['sq_id'], 'source_title': chunk['source_title']}
             for field in ('evidence_id', 'source_id', 'source_version'):
@@ -257,7 +262,7 @@ def parse_verification(raw: str, state: AgentState, *, require_citations: bool =
 
 def _provenance(chunk: dict[str, Any]) -> dict[str, Any]:
     fields = ("evidence_id", "source_paragraph", "source_id", "source_version", "document_id", "chunk_id", "filename",
-              "heading_path", "line_start", "line_end", "char_start", "char_end")
+              "heading_path", "line_start", "line_end", "char_start", "char_end", *EXTRA_LOCATION_FIELDS)
     return {key: chunk[key] for key in fields if key in chunk}
 
 

@@ -23,6 +23,7 @@ MEMBER = {
     ('GET', '/api/v1/systems'),
     ('GET', '/api/v1/knowledge/sources'), ('GET', '/api/v1/knowledge/sources/{source_id}'),
     ('GET', '/api/v1/knowledge/sources/{source_id}/versions/{version}/chunks'),
+    ('GET', '/api/v1/knowledge/sources/{source_id}/versions/{version}/files/{filename}'),
     ('POST', '/api/v1/knowledge/sources/{source_id}/versions/{version}/search'),
     ('GET', '/api/v1/runs/{run_id}'), ('GET', '/api/v1/runs/{run_id}/status'),
     ('POST', '/api/v1/runs/{run_id}/cancel'), ('GET', '/api/v1/runs/{run_id}/events/stream'),
@@ -72,7 +73,8 @@ async def authenticate(request: Request, call_next):
             if not token.isascii() or not hmac.compare_digest(token, request.state.session['csrf_token']):
                 return auth_response(403, '会话校验失败，请刷新后重试。')
     response = await call_next(request)
-    response.headers['Cache-Control'] = 'no-store, no-transform'
+    if response.headers.get('Cache-Control') != 'private, no-store, no-transform':
+        response.headers['Cache-Control'] = 'no-store, no-transform'
     return response
 
 

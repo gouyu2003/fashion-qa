@@ -56,6 +56,17 @@ describe('document facts', () => {
     expect(cards[1].simulated).toBe(true)
   })
 
+  it('keeps two spreadsheet colors of the same material as separate cards', () => {
+    const record = (row: number, color: string, weight: number): SupportingEvidence => ({
+      ...evidence(`- **卡号** AB123\n- **面料名称** 棉麻\n- **颜色** ${color}\n- **克重** ${weight} g/m²`, '规格.xlsx'),
+      record_id: `面料:${row}`, location_kind: 'row', heading_path: ['面料', `第 ${row} 行`],
+    })
+    expect(collectFabricCards([record(2, '墨黑', 195), record(3, '藏蓝', 220)])).toMatchObject([
+      { code: 'AB123', color: '墨黑', weight: '195 g/m²' },
+      { code: 'AB123', color: '藏蓝', weight: '220 g/m²' },
+    ])
+  })
+
   it('reads trend publisher, season and palette', () => {
     const trend = parseTrend(`# Intertextile 上海面辅料展 2027 春夏趋势摘要
 

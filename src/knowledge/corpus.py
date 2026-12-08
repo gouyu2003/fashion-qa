@@ -6,7 +6,7 @@ from bisect import bisect_left
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from src.knowledge.bm25_retriever import BM25Retriever, tokenize, tokenize_mixed, HAN_RE
 
@@ -14,9 +14,15 @@ PARSER_VERSION = "text-v1"
 INDEX_VERSION = "bm25-en-v1"
 MAX_CHARS = 600
 MAX_FILES = 50
-MAX_FILE_BYTES = 2 * 1024 * 1024
-MAX_TOTAL_BYTES = 10 * 1024 * 1024
+MAX_FILE_BYTES = 20 * 1024 * 1024
+MAX_TOTAL_BYTES = 100 * 1024 * 1024
 MAX_CHUNKS = 20_000
+TEXT_SUFFIXES = {".txt", ".md"}
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+BACKGROUND_SUFFIXES = {".pdf", *IMAGE_TYPES}
+SUPPORTED_SUFFIXES = TEXT_SUFFIXES | BACKGROUND_SUFFIXES | {".csv", ".xlsx", ".docx"}
+EXTRA_LOCATION_FIELDS = ("location_kind", "record_id", "sheet_name", "row_number", "page_number",
+                         "media_type", "asset_filename", "extraction")
 
 
 def document_topic_title(filename: str) -> str:
@@ -37,13 +43,40 @@ def json_bytes(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")
 
 
-def parse_document(filename: str, raw: bytes) -> dict[str, Any]:
-    if not filename or filename != filename.replace("\\", "/").split("/")[-1]:
+def validate_filename(filename: str) -> str:
+    if (not filename or filename in {".", ".."} or filename.endswith((" ", "."))
+            or any(char in '/\\:' or ord(char) < 32 for char in filename)):
         raise ImportFailure("invalid_filename", "文件名必须是普通文件名，不能包含路径。")
-    if Path(filename).suffix.lower() not in {".txt", ".md"}:
-        raise ImportFailure("unsupported_format", f"{filename}：仅支持 TXT/MD。")
-    if len(raw) > MAX_FILE_BYTES:
-        raise ImportFailure("file_too_large", f"{filename}：单文件不能超过 2 MiB。")
+    suffix = Path(filename).suffix.lower()
+    if suffix in {".doc", ".xls"}:
+        raise ImportFailure("legacy_office_format", f"{filename}：暂不支持旧版 .doc/.xls 二进制格式，请先另存为 .docx/.xlsx 后上传。")
+    if suffix not in SUPPORTED_SUFFIXES:
+        raise ImportFailure("unsupported_format", f"{filename}：支持 TXT、MD、CSV、XLSX、DOCX、PDF、PNG、JPG、JPEG 和 WEBP。")
+    return suffix
+
+
+def validate_file_header(filename: str, raw: bytes, suffix: str) -> None:
+    if suffix == ".pdf" and b"%PDF-" not in raw[:1024]:
+        raise ImportFailure("invalid_pdf", f"{filename}：文件不是有效的 PDF。")
+    if suffix in {".xlsx", ".docx"} and not raw.startswith(b"PK\x03\x04"):
+        raise ImportFailure("invalid_office_file", f"{filename}：文件不是有效的 Office 文档。")
+    image_headers = {".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff"}
+    if ((suffix in image_headers and not raw.startswith(image_headers[suffix]))
+            or (suffix == ".webp" and (raw[:4] != b"RIFF" or raw[8:12] != b"WEBP"))):
+        raise ImportFailure("invalid_image", f"{filename}：图片内容与扩展名不匹配。")
+
+
+def parse_document(filename: str, raw: bytes, *, vision=None) -> dict[str, Any]:
+    suffix = validate_filename(filename)
+    validate_file_size(filename, len(raw))
+    validate_file_header(filename, raw, suffix)
+    if suffix not in TEXT_SUFFIXES:
+        from src.knowledge.parsers import parse_structured_document
+        return parse_structured_document(filename, raw, suffix, vision=vision)
+    return _parse_text(filename, raw)
+
+
+def _parse_text(filename: str, raw: bytes) -> dict[str, Any]:
     try:
         text = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError as exc:
@@ -115,23 +148,53 @@ def parse_document(filename: str, raw: bytes) -> dict[str, Any]:
             "size_bytes": len(raw), "text": text, "chunks": chunks}
 
 
-def prepare_corpus(files: list[tuple[str, bytes]]) -> tuple[dict[str, Any], dict[str, Any]]:
+def validate_file_size(filename: str, size: int) -> None:
+    if size > MAX_FILE_BYTES:
+        raise ImportFailure("file_too_large", f"{filename}：单文件不能超过 {MAX_FILE_BYTES // (1024 * 1024)} MiB。")
+
+
+def validate_batch(files: list[tuple[str, bytes | Path]]) -> None:
     if not 1 <= len(files) <= MAX_FILES:
         raise ImportFailure("file_count", f"每次请选择 1 至 {MAX_FILES} 个文件。")
-    if sum(len(raw) for _, raw in files) > MAX_TOTAL_BYTES:
-        raise ImportFailure("total_too_large", "文件总大小不能超过 10 MiB。")
+    sizes = [raw.stat().st_size if isinstance(raw, Path) else len(raw) for _, raw in files]
+    if sum(sizes) > MAX_TOTAL_BYTES:
+        raise ImportFailure("total_too_large", f"文件总大小不能超过 {MAX_TOTAL_BYTES // (1024 * 1024)} MiB。")
     if len({name.casefold() for name, _ in files}) != len(files):
         raise ImportFailure("duplicate_filename", "同一版本中不能有重复文件名。")
-    documents = [parse_document(name, raw) for name, raw in sorted(files)]
+    for (name, raw), size in zip(files, sizes):
+        suffix = validate_filename(name)
+        validate_file_size(name, size)
+        if isinstance(raw, Path):
+            with raw.open('rb') as file:
+                validate_file_header(name, file.read(1024), suffix)
+        else:
+            validate_file_header(name, raw, suffix)
+
+
+def prepare_corpus(files: list[tuple[str, bytes | Path]], *, vision=None,
+                   on_file: Callable[[int], None] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    validate_batch(files)
+    if vision is None and any(Path(name).suffix.lower() in BACKGROUND_SUFFIXES for name, _ in files):
+        from src.knowledge.vision import VisionReader
+        vision = VisionReader()
+    documents = []
+    chunk_count = 0
+    for processed, (name, raw) in enumerate(sorted(files), 1):
+        doc = parse_document(name, raw.read_bytes() if isinstance(raw, Path) else raw, vision=vision)
+        documents.append(doc)
+        chunk_count += len(doc['chunks'])
+        if chunk_count > MAX_CHUNKS:
+            raise ImportFailure("too_many_chunks", "片段数不能超过 20,000。")
+        if on_file:
+            on_file(processed)
     chunks = [chunk for doc in documents for chunk in doc["chunks"]]
-    if len(chunks) > MAX_CHUNKS:
-        raise ImportFailure("too_many_chunks", "片段数不能超过 20,000。")
     mixed = any(HAN_RE.search(c['text']) for c in chunks)
     tokenizer = tokenize_mixed if mixed else tokenize
     tokens = [tokenizer(c["filename"] + " " + " ".join(c["heading_path"]) + " " + c["text"]) for c in chunks]
     if not any(tokenizer(c["text"]) for c in chunks):
         raise ImportFailure("no_english_tokens", "材料没有可索引的中文、英文或数字。")
-    corpus = {"parser_version": PARSER_VERSION, "max_chars": MAX_CHARS,
+    parser_version = PARSER_VERSION if all(Path(doc['filename']).suffix.lower() in TEXT_SUFFIXES for doc in documents) else 'multi-format-v1'
+    corpus = {"parser_version": parser_version, "max_chars": MAX_CHARS,
               "documents": [{k: v for k, v in doc.items() if k != "chunks"} for doc in documents],
               "chunks": chunks}
     index = {"index_version": 'bm25-zh-mixed-v1' if mixed else INDEX_VERSION,
