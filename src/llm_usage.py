@@ -112,12 +112,14 @@ class LLMUsageCollector:
         self.before_invoke = None
         self.after_invoke = None
         self.invoke_adapter = None
+        self.stream_adapter = None
+        self.answer_stream = None
         self.identifiers = {}
         self.last_request_id = None
         self.last_request_duration_ms = None
         self.output_attempt = None
 
-    def invoke(self, chat: Any, prompt: str) -> Any:
+    def invoke(self, chat: Any, prompt: str, *, answer_part=None) -> Any:
         """Account for each wire attempt; retry transient errors once, visibly."""
         if os.getenv('MAQA_DISABLE_MODEL_CALLS') == '1' and type(chat).__module__.startswith(('langchain_openai', 'openai')):
             base = str(getattr(chat, 'openai_api_base', '') or '').rstrip('/')
@@ -136,8 +138,13 @@ class LLMUsageCollector:
             self.last_request_duration_ms = None
             try:
                 with observe('model_request', request_call_id=self.last_request_id, **self.identifiers):
-                    response = self.invoke_adapter(chat, prompt) if self.invoke_adapter is not None else chat.invoke(prompt)
+                    if answer_part and self.answer_stream is not None and callable(getattr(chat, 'stream', None)):
+                        response = self._stream_answer(chat, prompt, answer_part)
+                    else:
+                        response = self.invoke_adapter(chat, prompt) if self.invoke_adapter is not None else chat.invoke(prompt)
             except Exception as exc:
+                if answer_part and self.answer_stream is not None and not self.cancelled.is_set():
+                    self.answer_stream.reset(answer_part)
                 with self._lock:
                     self._mark_missing()
                 recognized = is_model_request_error(exc)
@@ -172,6 +179,39 @@ class LLMUsageCollector:
             self.after_invoke()
         return response
 
+    def _stream_answer(self, chat, prompt, part):
+        from openai import LengthFinishReasonError
+        from langchain_core.messages import AIMessageChunk
+        from src.agents.streaming_output import AnswerDecoder, visible_text
+        decoder = AnswerDecoder()
+        self.answer_stream.reset(part)
+        chunks = self.stream_adapter(chat, prompt) if self.stream_adapter is not None else chat.stream(prompt)
+        response = None
+        try:
+            for chunk in chunks:
+                self.check_cancelled()
+                response = chunk if response is None else response + chunk
+                self.answer_stream.delta(part, decoder.feed(visible_text(chunk)))
+            self.check_cancelled()
+        except LengthFinishReasonError as exc:
+            # The SDK's structured stream can raise instead of yielding its final
+            # length event. Keep the existing bounded JSON-repair path and usage.
+            if response is None:
+                response = AIMessageChunk(content='')
+            response.response_metadata['finish_reason'] = 'length'
+            final_usage = getattr(exc.completion, 'usage', None)
+            if final_usage is not None:
+                response.response_metadata['token_usage'] = final_usage.model_dump()
+        finally:
+            try:
+                self.answer_stream.flush(part)
+            finally:
+                if hasattr(chunks, 'close'):
+                    chunks.close()
+        if response is None:
+            response = AIMessageChunk(content='')
+        return response
+
     def check_cancelled(self) -> None:
         if self.cancelled.is_set():
             raise RuntimeError('运行已取消。')
@@ -181,6 +221,7 @@ class LLMUsageCollector:
             if agent_id not in self._children:
                 child = LLMUsageCollector()
                 child.cancelled = self.cancelled
+                child.answer_stream = self.answer_stream
                 child.identifiers = {**self.identifiers, 'agent_id': self.identifiers.get('agent_id', agent_id)}
                 self._children[agent_id] = child
             return self._children[agent_id]

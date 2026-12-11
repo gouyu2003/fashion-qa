@@ -53,4 +53,5 @@ def build_chat_model(agent_config: dict[str, Any]) -> ChatOpenAI:
         extra_body={"thinking": {"type": "disabled"}} if model_name.lower().startswith("deepseek") else {},
         timeout=agent_config.get('_request_timeout', 120),
         max_retries=0,
+        stream_usage=True,
     )

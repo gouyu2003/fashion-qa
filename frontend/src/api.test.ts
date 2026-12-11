@@ -1,5 +1,31 @@
 import { describe, expect, it, vi } from 'vitest'
-import { getRuns, getRunsExportUrl, getRunStats, getRunDetail, parseSseBlock, streamLegacyQuestion as streamQuestion, importKnowledge } from './api'
+import { getRuns, getRunsExportUrl, getRunStats, getRunDetail, parseSseBlock, streamLegacyQuestion as streamQuestion, importKnowledge, followBackgroundRun } from './api'
+import type { StreamEvent } from './types'
+
+it('resumes independent answer and trace cursors without repeating text', async () => {
+  const frame = (type: string, sequence: number, text = '') => `event: ${type}\ndata: ${JSON.stringify({
+    run_id: 'stream-run', timestamp: '', answer_sequence: sequence, payload: { part: 'general', text },
+  })}\n\n`
+  const response = (body: string) => ({ ok: true, body: new ReadableStream({
+    start(controller) {
+      const bytes = new TextEncoder().encode(body)
+      // Split even UTF-8 codepoints and SSE frame boundaries across network chunks.
+      for (let i = 0; i < bytes.length; i += 7) controller.enqueue(bytes.slice(i, i + 7))
+      controller.close()
+    },
+  }) }) as Response
+  const fetchMock = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(response(frame('answer_delta', 0, '棉')))
+    .mockResolvedValueOnce(response(frame('answer_delta', 0, '棉') + frame('answer_delta', 1, '面料')
+      + 'id: 4\nevent: run_completed\ndata: {"run_id":"stream-run","timestamp":"","payload":{}}\n\n'))
+  const events: StreamEvent[] = []
+  try {
+    await followBackgroundRun('stream-run', event => events.push(event), undefined, true)
+    expect(events.filter(event => event.type === 'answer_delta').map(event => event.payload.text).join('')).toBe('棉面料')
+    expect(String(fetchMock.mock.calls[1][0])).toContain('after_sequence=-1&after_answer_sequence=0')
+    expect(events.at(-1)?.type).toBe('run_completed')
+  } finally { fetchMock.mockRestore() }
+})
 
 describe('parseSseBlock', () => {
   it('parses an event and preserves Chinese payload text', () => {

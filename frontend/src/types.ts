@@ -277,7 +277,11 @@ export interface StreamEvent {
     | 'run_cancelled'
     | 'run_activity'
     | 'run_connection'
+    | 'answer_reset'
+    | 'answer_delta'
+    | 'answer_done'
   sequence?: number
+  answer_sequence?: number
   run_id: string
   timestamp: string
   payload: Record<string, unknown>

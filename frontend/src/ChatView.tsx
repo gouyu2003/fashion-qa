@@ -6,6 +6,8 @@ import type { TextAreaRef } from 'antd/es/input/TextArea'
 import { DeleteOutlined, EditOutlined, EllipsisOutlined, PlusOutlined } from '@ant-design/icons'
 import { ArrowUp, ArrowUpRight, BookOpen, Check, Copy, FileText, Layers, Moon, PanelLeft, Pencil, Square, Sun } from 'lucide-react'
 import AnswerContent from './AnswerContent'
+import useAnswerDraft from './useAnswerDraft'
+import type { AnswerDraft } from './useAnswerDraft'
 import CitationPanel, { citationPanelId } from './CitationPanel'
 import type { CitationSelection } from './CitationPanel'
 import CitationResizeHandle from './CitationResizeHandle'
@@ -153,8 +155,9 @@ function MessageCopy({ content, user }: { content: string; user?: boolean }) {
   </>
 }
 
-function MessageBody({ message, onDetail, onWorkbench, selection, followUps, onFollowUp, editDisabled }: {
+function MessageBody({ message, onDetail, onWorkbench, selection, followUps, onFollowUp, editDisabled, draft }: {
   message: ChatMessage
+  draft?: AnswerDraft
   onDetail: (id: string) => void
   onWorkbench: (message: ChatMessage, trigger: HTMLElement, selection: CitationSelection) => void
   selection?: CitationSelection
@@ -166,7 +169,12 @@ function MessageBody({ message, onDetail, onWorkbench, selection, followUps, onF
   const cards = useMemo(() => message.status === 'completed' ? collectFabricCards(evidence) : [], [evidence, message.status])
   const citationCount = message.result?.supporting_evidence?.length ?? 0
   const isUser = message.role === 'user'
-  const answer = message.content || message.result.response_parts?.map(part => part.content).join('\n\n') || message.result.answer || ''
+  const streaming = !isUser && draft?.runId === message.run_id
+    && (message.status === 'running' || (message.status === 'completed' && draft.pending)) ? draft : undefined
+  const draftParts = streaming ? (['knowledge', 'general'] as const).filter(kind => streaming.parts[kind] !== undefined)
+    .map(kind => ({ kind, content: streaming.parts[kind] ?? '' })) : undefined
+  const answer = draftParts ? draftParts.map(part => part.content).join('\n\n')
+    : message.content || message.result.response_parts?.map(part => part.content).join('\n\n') || message.result.answer || ''
   const openCitations = (trigger: HTMLElement, index?: number) => onWorkbench(message, trigger, { tab: 'citations', index })
   const openFabrics = (trigger: HTMLElement, cardKey?: string) => onWorkbench(message, trigger, { tab: 'fabrics', cardKey })
   const citationsOpen = selection?.tab === 'citations'
@@ -175,10 +183,11 @@ function MessageBody({ message, onDetail, onWorkbench, selection, followUps, onF
   return <article className={`chat-message chat-message--${message.role}`} aria-label={`${message.role === 'user' ? '你' : '助手'}第 ${message.turn_index} 轮`}>
     <div className="chat-message-content">
       {isUser ? <p className="chat-user-text">{message.content}</p> : <>
-        {answer || citationCount > 0 ? <AnswerContent result={message.result} content={answer} intent={message.context.intent}
-            showStatus={message.status === 'completed' || !!message.result.response_parts?.length}
+        {streaming ? <p className="chat-streaming-status" role="status">{streaming.parts.knowledge !== undefined ? '正在生成，待验证…' : '正在生成…'}</p> : null}
+        {answer || citationCount > 0 ? <AnswerContent result={streaming ? { response_parts: draftParts } : message.result} content={answer} intent={message.context.intent}
+            showStatus={!streaming && (message.status === 'completed' || !!message.result.response_parts?.length)}
             onCitationSelect={(index, trigger) => openCitations(trigger, index)} activeCitation={citationsOpen ? selection?.index : undefined} />
-          : <p className="chat-muted">{message.status === 'running' ? '正在拆解问题并核对资料…' : message.error || '本轮未生成回答。'}</p>}
+          : !streaming ? <p className="chat-muted">{message.status === 'running' ? '正在拆解问题并核对资料…' : message.error || '本轮未生成回答。'}</p> : null}
         {cards.length ? <FabricSummaryStrip cards={cards} onOpen={openFabrics} /> : null}
         {message.error && message.content ? <Alert type="error" title={message.error} /> : null}
         <div className="chat-answer-actions">
@@ -368,12 +377,16 @@ export default function ChatView() {
   }, [conversationId, loadChat, performSubmit, refreshList])
 
   const activeRun = conversation?.active_run_id
+  const { draft: answerDraft, receive: receiveAnswer } = useAnswerDraft(activeRun ?? undefined)
   useEffect(() => {
     if (!activeRun || !conversationId) return
     const ctrl = new AbortController()
     setProgress('正在启动'); setConnection('')
     void followBackgroundRun(activeRun, event => {
       if (ctrl.signal.aborted || routeRef.current !== conversationId || event.run_id !== activeRun) return
+      receiveAnswer(event)
+      if (event.type === 'answer_delta') setProgress('正在生成回答…')
+      if (event.type === 'answer_done') setProgress('正在完成回答…')
       if (event.type === 'run_connection') setConnection('连接中断，正在重新连接；后台任务继续执行。')
       else setConnection('')
       if (event.type === 'node_started') setProgress(`正在执行：${String(event.payload.agent_name || event.payload.node || '智能体')}`)
@@ -381,14 +394,14 @@ export default function ChatView() {
         void loadChat(conversationId, ctrl.signal).catch(e => { if (!isAbort(e)) setError(errorText(e)) })
         void refreshList(ctrl.signal); setStopping(false)
       }
-    }, ctrl.signal).catch(e => { if (!isAbort(e)) setError(errorText(e)) })
+    }, ctrl.signal, true).catch(e => { if (!isAbort(e)) setError(errorText(e)) })
     return () => ctrl.abort()
-  }, [activeRun, conversationId, loadChat, refreshList])
+  }, [activeRun, conversationId, loadChat, refreshList, receiveAnswer])
 
   useEffect(() => {
     if (scroller.current && !messages.length) scroller.current.scrollTop = 0
     else if (followBottom.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight
-  }, [messages, progress])
+  }, [messages, progress, answerDraft])
 
   useEffect(() => {
     if (!detailId) return
@@ -583,6 +596,7 @@ export default function ChatView() {
             </div>
           </div>
         </div> : <div className="chat-message-list">{messages.map(message => <MessageBody message={message} key={message.message_id}
+          draft={answerDraft}
           onDetail={setDetailId} onWorkbench={openWorkbench}
           selection={citationMessage?.message_id === message.message_id ? citationSelection : undefined}
           followUps={message === latestMessage ? followUps : []} onFollowUp={fillExample} editDisabled={composerDisabled} />)}</div>}

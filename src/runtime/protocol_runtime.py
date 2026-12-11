@@ -218,6 +218,7 @@ def build_protocol_graph(context, usage):
             child.before_invoke = reserve
             child.after_invoke = remaining
             child.invoke_adapter = lambda chat, prompt: chat.invoke(prompt, timeout=remaining())
+            child.stream_adapter = lambda chat, prompt: chat.stream(prompt, timeout=remaining())
             with usage.running_node(), observe('node', **{k: v for k, v in metadata.items() if k != 'kind'}):
                 try:
                     source = snapshot.get('sources', {}).get(agent_id)

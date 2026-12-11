@@ -464,3 +464,9 @@ body:has(.chat-citation-resize[data-dragging="true"]) { cursor: col-resize; user
 @media (prefers-reduced-motion: reduce) {
   .chat-workspace, .chat-workspace *, .chat-citation-drawer *, .chat-rail-drawer * { transition-duration: 0s; }
 }
+
+.chat-streaming-status {
+  color: var(--chat-muted, #7b756e);
+  font-size: 12px;
+  margin: 0 0 10px;
+}

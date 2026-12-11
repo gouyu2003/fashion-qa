@@ -297,7 +297,8 @@ def answer_validator_fn(
             if data['answer'].strip() and not parsed['supporting_evidence']:
                 raise InvalidCitation()
     data, diagnostics = invoke_json(chat, prompt, max_retries, usage_collector,
-        validate=validate, max_tokens=config['model_config'].get('max_tokens'))
+        validate=validate, max_tokens=config['model_config'].get('max_tokens'),
+        answer_part=None if expert_mode else 'knowledge')
     if data is None:
         result = parse_verification('', state, require_citations=require_citations)
         result['failure_type'] = 'output_error'
@@ -310,4 +311,8 @@ def answer_validator_fn(
             result['missing_information'] = [s for s in data.get('missing_information', []) if isinstance(s, str)] if isinstance(data.get('missing_information'), list) else []
     result['model_diagnostics'] = diagnostics
     result["validation_retry_count"] = int(state.get("validation_retry_count", 0)) + 1
+    if usage_collector is not None and usage_collector.answer_stream is not None and not expert_mode:
+        # A failed verification may trigger another retrieval cycle; withdraw its preview now.
+        if not result.get('verified'):
+            usage_collector.answer_stream.reset('knowledge')
     return result

@@ -44,6 +44,14 @@
 
 聊天和现有实时问答共享单个交互式运行的准入限制；已有交互式 Run 运行时，新提交会被拒绝并提供活动 Run 信息。后台执行独立于浏览器连接。界面跟随 SSE 事件并在连接中断时重连；停止按钮请求取消，终态同步到消息。恢复检查会将已退出的运行标为中断或取消，保留已保存结果，不自动重发未确认的模型请求。客户端保存待确认提交及请求编号，以便刷新或连接问题后恢复提交。
 
+## 回答流式输出
+
+聊天页订阅 `/api/v1/runs/{run_id}/events/stream` 时附加 `after_answer_sequence=-1`，开启正文流；重连分别携带运行轨迹和正文的最新序号。新增 `answer_reset`、`answer_delta`、`answer_done` 事件，payload 只有 `part`（knowledge/general）及 `text`。普通成员也能接收自己的正文，原有运行访问校验和内部轨迹过滤继续生效。
+
+仅聊天回答的生成调用启用模型 streaming：JSON 增量解析只提取顶层 `answer`，不发送其他字段或模型推理内容。完整输出仍执行原有 JSON、引用与业务校验。重试和补检索会撤回未通过草稿，通用部分与知识部分独立更新；验证状态与引用以终态消息为准。正文事件保存在独立的 `chat_answer_events` 表，约 40ms 合并写入/读取，不改变实验轨迹及批量运行的生成方式。流式请求继续计入原有用量统计；中断造成用量缺失时保持未知。
+
+前端每 30ms 平滑显示已收到的文字，尊重减少动态效果设置。刷新可重放正文事件；网络重连通过独立序号去重。停止或异常中断会关闭模型迭代器，已有草稿可作为未完成消息保留，但不进入后续轮次上下文。页面离开仅断开订阅，显式停止才取消后台运行。检索、上下文理解及澄清仍可能需要等待；流式不会消除这些阶段的延迟。
+
 ## 来源与授权
 
 `src/runtime/chat_messages.py` 仅将 Hello Agents / StockSage 的消息字典转换和对话转 LLM 消息两个小辅助功能适配为 mapping 输入；持久 ID 和时间戳由 SQLite 管理。没有引入其完整会话管理器作为依赖。来源、固定提交、具体路径、修改说明及 CC BY-NC-SA 4.0 授权文本见 `third_party/hello-agents/NOTICE.md` 及同目录文件；使用该适配代码时应遵循其授权条件。
@@ -54,9 +62,9 @@
 
 ```powershell
 $env:MAQA_DISABLE_MODEL_CALLS = '1'
-.\venv\Scripts\python.exe -m pytest tests/test_chat.py tests/test_run_service.py tests/test_backend_api.py tests/test_experiment_history.py tests/test_sqlite_repository.py -q -p no:cacheprovider
+.\venv\Scripts\python.exe -m pytest tests/test_streaming_output.py tests/test_chat.py tests/test_llm_usage.py tests/test_auth_api.py tests/test_run_service.py tests/test_backend_api.py tests/test_experiment_history.py tests/test_sqlite_repository.py -q -p no:cacheprovider
 Set-Location frontend
-npm.cmd test -- --run src/ChatView.test.tsx src/AnswerContent.test.tsx src/HistoryView.test.tsx
+npm.cmd test -- --run src/useAnswerDraft.test.tsx src/ChatView.test.tsx src/api.test.ts src/AnswerContent.test.tsx src/HistoryView.test.tsx
 npm.cmd run type-check
 npm.cmd run build
 ```

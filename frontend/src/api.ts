@@ -269,13 +269,14 @@ function abortableDelay(signal?: AbortSignal) {
     signal?.addEventListener('abort', stop, { once: true })
   })
 }
-export async function followBackgroundRun(id: string, onEvent: (event: StreamEvent) => void, signal?: AbortSignal) {
+export async function followBackgroundRun(id: string, onEvent: (event: StreamEvent) => void, signal?: AbortSignal, streamAnswer = false) {
   signal = sessionSignal(signal)
   let after = -1
+  let afterAnswer = -1
   let terminal = false
   while (!signal?.aborted && !terminal) {
     try {
-      const response = await fetch(`${API_PREFIX}/runs/${encodeURIComponent(id)}/events/stream?after_sequence=${after}`, { signal })
+      const response = await fetch(`${API_PREFIX}/runs/${encodeURIComponent(id)}/events/stream?after_sequence=${after}${streamAnswer ? `&after_answer_sequence=${afterAnswer}` : ''}`, { signal })
       if (!response.ok) {
         if ([403, 404, 422].includes(response.status)) throw new KnowledgeImportError('无法访问这条运行记录。')
         throw new Error('连接暂时不可用')
@@ -293,6 +294,13 @@ export async function followBackgroundRun(id: string, onEvent: (event: StreamEve
             const event = parseSseBlock(buffer.slice(0, boundary))
             buffer = buffer.slice(boundary+2)
             if (event) {
+              if (event.answer_sequence !== undefined) {
+                if (event.answer_sequence <= afterAnswer) {
+                  boundary = buffer.indexOf('\n\n')
+                  continue
+                }
+                afterAnswer = event.answer_sequence
+              }
               if (event.sequence !== undefined) after = Math.max(after, event.sequence)
               terminal ||= ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type)
               onEvent(event)

@@ -26,7 +26,7 @@ def general_response(chat, question, knowledge, collector):
     usage = collector.for_agent('chat_general')
     data, diagnostics = invoke_json(build_chat_model({'model_config': config['general_model_config']}),
         prompt, 1, usage, validate=GeneralResponse.model_validate,
-        max_tokens=config['general_model_config']['max_tokens'])
+        max_tokens=config['general_model_config']['max_tokens'], answer_part='general')
     usage.check_cancelled()
     if data is None:
         raise GeneralResponseError('通用回答生成失败，请重新发送。已保存的知识库结果可在运行详情中查看。')

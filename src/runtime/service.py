@@ -236,6 +236,9 @@ class RunService:
         stream = None
         processed_outputs = {}
         protocol_run = context.config_snapshot.get('schema_version') == '3'
+        if context.config_snapshot.get('_chat') and hasattr(self.repository, '_connection'):
+            from src.runtime.chat_stream import ChatAnswerStream
+            usage_collector.answer_stream = ChatAnswerStream(self.repository, context.run_id)
 
         def output_fields(node):
             if protocol_run: return FINAL_FIELDS
@@ -448,6 +451,8 @@ class RunService:
                 if knowledge_question:
                     usage_collector.check_cancelled()
                     parts.append(knowledge_part(state))
+                    if usage_collector.answer_stream is not None:
+                        usage_collector.answer_stream.replace('knowledge', parts[-1]['content'])
                     state.update(response_parts=parts, answer=assemble_parts(parts))
                     # Persist the usable knowledge portion before starting another model call.
                     node_call_count += 1
@@ -468,6 +473,8 @@ class RunService:
                     with observe('chat_general'):
                         answer, diagnostics = general_response(chat, general_question, knowledge, usage_collector)
                     parts.append({'kind': 'general', 'content': answer})
+                    if usage_collector.answer_stream is not None:
+                        usage_collector.answer_stream.replace('general', answer)
                     state.update(response_parts=parts, answer=assemble_parts(parts))
                     if not knowledge_question:
                         state['verification_note'] = '通用回答未执行知识库证据验证。'

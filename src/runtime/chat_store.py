@@ -19,10 +19,22 @@ def sync_chat_message(db, record):
     if not record.context.config_snapshot.get('_chat'):
         return
     state = record.final_state or {}
+    content = state.get('answer', '')
+    if record.status != 'completed' and not content:
+        # Retain an interrupted preview for reading, never as a verified result or
+        # a completed turn eligible for subsequent model context.
+        parts = {}
+        for row in db.execute('SELECT event_type,payload_json FROM chat_answer_events WHERE run_id=? ORDER BY sequence',
+                              (record.context.run_id,)):
+            payload = json.loads(row['payload_json'])
+            part, text = payload['part'], payload['text']
+            parts[part] = parts.get(part, '') + text if row['event_type'] == 'answer_delta' else text
+        from src.runtime.chat_response import assemble_parts
+        content = assemble_parts([{'kind': kind, 'content': parts[kind]} for kind in ('knowledge', 'general') if parts.get(kind)])
     now = utcnow()
     db.execute('UPDATE messages SET status=?,content=?,context_json=?,result_json=?,error=?,finished_at=? '
                'WHERE run_id=? AND role=\'assistant\'',
-               (record.status, state.get('answer', ''), json.dumps(state.get('chat_context', {}), ensure_ascii=False),
+               (record.status, content, json.dumps(state.get('chat_context', {}), ensure_ascii=False),
                 json.dumps(state, ensure_ascii=False), record.error.message if record.error else None,
                 now, record.context.run_id))
     db.execute('UPDATE messages SET status=? WHERE run_id=? AND role=\'user\'', (record.status, record.context.run_id))

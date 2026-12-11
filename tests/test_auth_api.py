@@ -84,12 +84,26 @@ def test_auth_policy_ownership_public_fields_and_stream(clients):
     assert app.state.interactive.status(run_id)['status'] == 'queued'
     login_client(member, 'user', 'user123')
     assert member.get(url + '/events').status_code == 403
+    from src.runtime.chat_stream import ChatAnswerStream
+    answer_stream = ChatAnswerStream(app.state.run_service.repository, run_id)
+    answer_stream.reset('general')
+    answer_stream.delta('general', '成员可见的回答')
+    answer_stream.flush('general')
     assert member.post(url + '/cancel').status_code == 200
     app.state.interactive.settle(run_id, 'cancelled', 'cancelled', 'internal detail')
     assert member.get(url).json()['system_ref']['system_version'] == 'v1'
     stream = member.get(url + '/events/stream')
     assert 'run_cancelled' in stream.text and 'internal detail' not in stream.text
     assert 'config_snapshot' not in stream.text and 'diagnostic_calls' not in stream.text
+    answer_stream_response = member.get(url + '/events/stream?after_answer_sequence=-1')
+    assert '成员可见的回答' in answer_stream_response.text
+    assert 'node_started' not in answer_stream_response.text and 'config_snapshot' not in answer_stream_response.text
+    resumed = member.get(url + '/events/stream?after_answer_sequence=1')
+    assert 'answer_delta' not in resumed.text
+    # A settled run cannot accept additional model output.
+    answer_stream.delta('general', '迟到的内容')
+    answer_stream.flush('general')
+    assert '迟到的内容' not in member.get(url + '/events/stream?after_answer_sequence=-1').text
     messages_url = f'/api/v1/conversations/{cid}/messages'
     messages = member.get(messages_url).json()['items']
     assert 'internal detail' not in str(messages)

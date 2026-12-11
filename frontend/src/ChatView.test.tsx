@@ -46,6 +46,41 @@ afterEach(() => {
 })
 
 describe('continuous chat', () => {
+  it('renders answer deltas while running, withdraws retries and shows verification only on completion', async () => {
+    // Animation timing is covered with a controlled clock in useAnswerDraft.test.
+    // Keep this full-page contract test independent of jsdom rendering speed.
+    const matchMedia = window.matchMedia.bind(window)
+    vi.spyOn(window, 'matchMedia').mockImplementation(query => query === '(prefers-reduced-motion: reduce)'
+      ? { ...matchMedia(query), matches: true } : matchMedia(query))
+    vi.mocked(getConversation).mockResolvedValue(conversation('a', 'run-a'))
+    vi.mocked(getChatMessages).mockResolvedValue({ items: [{ ...message('a', ''), status: 'running', result: {} }] })
+    show('/chat/a')
+    await screen.findByRole('button', { name: '停止回答' })
+    await waitFor(() => expect(followBackgroundRun).toHaveBeenCalled())
+    const receive = vi.mocked(followBackgroundRun).mock.calls[0][1]
+    await act(async () => {
+      receive({ type: 'answer_reset', run_id: 'run-a', answer_sequence: 0, timestamp: '', payload: { part: 'knowledge', text: '' } })
+      receive({ type: 'answer_delta', run_id: 'run-a', answer_sequence: 1, timestamp: '', payload: { part: 'knowledge', text: '面料是纯棉。' } })
+    })
+    await within(screen.getByRole('article', { name: '助手第 1 轮' })).findByText('面料是纯棉。', {}, { timeout: 5000 })
+    expect(screen.queryByText('验证通过')).not.toBeInTheDocument()
+    expect(getChatMessages).toHaveBeenCalledTimes(1)
+    // A same-run history refresh must not erase the live draft.
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(getChatMessages).toHaveBeenCalledTimes(2))
+    expect(screen.getByText('面料是纯棉。')).toBeVisible()
+    await act(async () => receive({ type: 'answer_reset', run_id: 'run-a', answer_sequence: 2, timestamp: '', payload: { part: 'knowledge', text: '' } }))
+    expect(screen.queryByText('面料是纯棉。')).not.toBeInTheDocument()
+    await act(async () => receive({ type: 'answer_delta', run_id: 'run-a', answer_sequence: 3, timestamp: '', payload: { part: 'knowledge', text: '修正后的回答。' } }))
+    await screen.findByText('修正后的回答。')
+    vi.mocked(getConversation).mockResolvedValue(conversation('a'))
+    vi.mocked(getChatMessages).mockResolvedValue({ items: [message('a', '修正后的回答。')] })
+    await act(async () => receive({ type: 'run_completed', run_id: 'run-a', timestamp: '', payload: {} }))
+    await screen.findByText('验证通过')
+    expect(screen.getAllByText('修正后的回答。')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: '停止回答' })).not.toBeInTheDocument()
+  })
+
   it('shows the bound snapshot sources and sends a demo question in one click', async () => {
     show()
     const sources = screen.getByRole('region', { name: '当前知识源' })

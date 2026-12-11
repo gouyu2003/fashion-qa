@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from time import sleep
+from time import sleep, monotonic
 from uuid import uuid4
 
 from src.evaluation.experiment_store import experiment_lock
@@ -147,10 +147,22 @@ class InteractiveRuns:
                 'last_progress_at': records[-1]['timestamp'] if records else events[-1].timestamp.isoformat() if events else row['created_at'],
                 'events_url': f'/api/v1/runs/{run_id}/events/stream', 'timings': summarize_timings(records)}
 
-    def subscribe(self, run_id, after=-1, *, legacy=False, can_stream=lambda: True, public=False):
+    def subscribe(self, run_id, after=-1, *, legacy=False, can_stream=lambda: True, public=False, answer_after=None):
         from backend.member_views import activity_view
         from backend.schemas import StreamEnvelope
         from backend.streaming import encode_sse, encode_trace_event
+        from src.runtime.chat_stream import answer_events
+
+        def drain_answers():
+            nonlocal answer_after
+            if answer_after is not None:
+                for event in answer_events(self.repository, run_id, answer_after):
+                    if not can_stream():
+                        return
+                    answer_after = event['answer_sequence']
+                    # Independent cursor: answer chunks never consume workflow trace sequence IDs.
+                    yield 'event: ' + event['type'] + '\ndata: ' + json.dumps(
+                        {k: v for k, v in event.items() if k != 'type'}, ensure_ascii=False) + '\n\n'
 
         def encode(event):
             if public:
@@ -161,14 +173,22 @@ class InteractiveRuns:
             return encode_trace_event(event)
 
         self.row(run_id)
+        next_status = 0
         while True:
             if not can_stream():
                 return
+            yield from drain_answers()
+            if monotonic() < next_status:
+                sleep(.04)
+                continue
+            next_status = monotonic() + 1
             for event in self.repository.get_events(run_id):
                 if event.sequence > after:
                     after = event.sequence
                     frame = encode(event)
                     if frame:
+                        if event.event_type in ('run_completed', 'run_failed', 'run_cancelled'):
+                            yield from drain_answers()
                         if not can_stream():
                             return
                         yield ('' if legacy else f'id: {after}\n') + frame
@@ -181,6 +201,7 @@ class InteractiveRuns:
                 yield 'event: run_activity\ndata: ' + json.dumps({'run_id': run_id, 'timestamp': utcnow(), 'payload': status}, ensure_ascii=False) + '\n\n'
             if self.repository.get_run(run_id).status != 'running':
                 # A terminal commit can race with the first read; drain it before closing.
+                yield from drain_answers()
                 for event in self.repository.get_events(run_id):
                     if event.sequence > after:
                         frame = encode(event)
@@ -189,7 +210,7 @@ class InteractiveRuns:
                                 return
                             yield ('' if legacy else f'id: {event.sequence}\n') + frame
                 return
-            sleep(1)
+            sleep(.04 if answer_after is not None else 1)
 
 
 def request_fingerprint(body):

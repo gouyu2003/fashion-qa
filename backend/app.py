@@ -394,11 +394,13 @@ def cancel_run(run_id: str, request: Request):
 
 
 @app.get('/api/v1/runs/{run_id}/events/stream')
-def subscribe_run(run_id: str, request: Request, after_sequence: int = Query(-1, ge=-1)):
+def subscribe_run(run_id: str, request: Request, after_sequence: int = Query(-1, ge=-1),
+                  after_answer_sequence: int | None = Query(None, ge=-1)):
     ensure_run_access(request, run_id)
     request.app.state.interactive.row(run_id)
     return StreamingResponse(request.app.state.interactive.subscribe(
-        run_id, after_sequence, can_stream=lambda: allow_stream(request, run_id), public=not is_admin(request)),
+        run_id, after_sequence, can_stream=lambda: allow_stream(request, run_id), public=not is_admin(request),
+        answer_after=after_answer_sequence),
         media_type='text/event-stream', headers={'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no'})
 
 

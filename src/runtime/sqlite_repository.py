@@ -144,6 +144,15 @@ CREATE INDEX IF NOT EXISTS idx_runs_method_id
 
 CREATE INDEX IF NOT EXISTS idx_trace_events_run_sequence
     ON trace_events(run_id, sequence);
+
+CREATE TABLE IF NOT EXISTS chat_answer_events (
+    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+    sequence INTEGER NOT NULL CHECK(sequence >= 0),
+    event_type TEXT NOT NULL CHECK(event_type IN ('answer_reset', 'answer_delta', 'answer_done')),
+    timestamp TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY(run_id, sequence)
+);
 """
 
 

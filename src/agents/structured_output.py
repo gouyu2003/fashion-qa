@@ -57,7 +57,7 @@ def validation_issues(exc: Exception) -> list[dict]:
 
 
 def invoke_json(chat, prompt: str, retries: int, usage=None, *, validate: Callable,
-                max_tokens: int | None = None) -> tuple[dict | None, dict]:
+                max_tokens: int | None = None, answer_part=None) -> tuple[dict | None, dict]:
     calls = []
     usage = usage if usage is not None else LLMUsageCollector()
     request = prompt
@@ -66,7 +66,7 @@ def invoke_json(chat, prompt: str, retries: int, usage=None, *, validate: Callab
         previous = len(usage.attempts())
         usage.output_attempt = attempt + 1
         with observe('output_repair' if attempt else 'initial_output'):
-            response = usage.invoke(chat, request)
+            response = usage.invoke(chat, request, answer_part=answer_part) if answer_part else usage.invoke(chat, request)
         calls.extend(usage.attempts()[previous:])
         raw = response_text(response).strip()
         metadata = getattr(response, "response_metadata", None) or {}
@@ -123,6 +123,8 @@ def invoke_json(chat, prompt: str, retries: int, usage=None, *, validate: Callab
         diagnostics = {"calls": calls, "retry_count": len(calls) - 1, "output_error": error}
         if error is None:
             return data, diagnostics
+        if answer_part and usage.answer_stream is not None:
+            usage.answer_stream.reset(answer_part)
         request = prompt + (
             f"\n\n上一响应无效：{ERROR_LABELS[error]}。重新输出一个完整且简短的 JSON 对象。"
             "只填写要求的字段，保持答案和说明简短，引用只复制标识，不重复原文。"

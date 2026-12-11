@@ -58,6 +58,74 @@ def create(chat, key='create-1'):
     return chat.store.create({'system_id': chat.system['system_id'], 'draft_revision': 1}, key)
 
 
+def test_answer_sse_arrives_before_completion_and_replays_without_trace_leaks(chat, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from langchain_core.messages import AIMessageChunk
+    from src.runtime.chat_stream import answer_events
+    first, release = Event(), Event()
+
+    class Model:
+        def stream(self, prompt):
+            yield AIMessageChunk(content='{"answer":"你好')
+            first.set()
+            assert release.wait(10)
+            yield AIMessageChunk(content='，请问需要什么帮助？"}', response_metadata={'finish_reason': 'stop'},
+                                 usage_metadata={'input_tokens': 10, 'output_tokens': 5, 'total_tokens': 15})
+
+    monkeypatch.setattr('src.llm.build_chat_model', lambda config: Model())
+    cid = create(chat)['conversation_id']
+    submitted = chat.store.send(cid, '你好', 'stream')
+    run_id = submitted['run_id']
+    with ThreadPoolExecutor(1) as pool:
+        future = pool.submit(finish, chat, submitted)
+        try:
+            assert first.wait(10)
+            assert chat.repository.get_run(run_id).status == 'running'
+            frames = chat.manager.subscribe(run_id, public=True, answer_after=-1)
+            assert 'answer_reset' in next(frames)
+            partial = next(frames)
+            assert 'answer_delta' in partial and '你好' in partial
+            assert 'node_started' not in partial and 'config_snapshot' not in partial
+            frames.close()  # disconnect does not cancel the run
+            cursor = answer_events(chat.repository, run_id, -1)[-1]['answer_sequence']
+        finally:
+            release.set()
+        detail = future.result(timeout=10)
+    resumed = ''.join(chat.manager.subscribe(run_id, public=True, answer_after=cursor))
+    assert '你好' not in resumed.split('event: answer_done')[0]
+    assert 'answer_done' in resumed and 'run_completed' in resumed
+    assert detail.run.metrics.total_tokens == 15
+    assert chat.store.messages(cid)[-1]['content'] == '你好，请问需要什么帮助？'
+
+
+def test_cancel_closes_provider_and_retains_unverified_partial_message(chat, monkeypatch):
+    from threading import Event
+    from langchain_core.messages import AIMessageChunk
+    cancelled, closed = Event(), Event()
+
+    class Model:
+        def stream(self, prompt):
+            try:
+                yield AIMessageChunk(content='{"answer":"已经输出的部分')
+                cancelled.set()
+                yield AIMessageChunk(content='不应显示"}')
+            finally:
+                closed.set()
+
+    monkeypatch.setattr('src.llm.build_chat_model', lambda config: Model())
+    cid = create(chat)['conversation_id']
+    submitted = chat.store.send(cid, '你好', 'cancel-stream')
+    context = chat.repository.get_run(submitted['run_id']).context
+    detail = chat.service.run(context, prepared=True, cancellation=cancelled)
+    message = chat.store.messages(cid)[-1]
+    assert closed.is_set() and detail.run.status == 'cancelled'
+    assert message['content'] == '已经输出的部分'
+    assert not message['result'].get('verified')
+    assert detail.run.metrics.total_tokens is None
+    assert bounded_history(chat.store.messages(cid)) == []
+
+
 def finish(chat, submitted):
     context = chat.repository.get_run(submitted['run_id']).context
     return chat.service.run(context, prepared=True)
