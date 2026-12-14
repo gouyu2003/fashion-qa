@@ -42,7 +42,13 @@ def knowledge_part(state):
     if state.get('failure_type') == 'conflict' or state.get('conflict_flag'):
         content = '当前知识源中的相关资料存在冲突，暂时无法确认答案。请补充权威资料或进一步明确问题。'
     else:
-        content = '根据当前绑定的知识源，没有找到足以回答该问题的依据。请补充相关资料或进一步明确问题。'
+        chat_ctx = state.get('chat_context') or {}
+        note = str(chat_ctx.get('alignment_note') or '').strip()
+        if chat_ctx.get('alignment_applied') and note:
+            content = (f'已结合知识库维度进行需求翻译（{note}），但根据当前绑定的知识源，'
+                       '仍没有找到足以回答该问题的依据。请补充相关资料或进一步明确筛选条件。')
+        else:
+            content = '根据当前绑定的知识源，没有找到足以回答该问题的依据。请补充相关资料或进一步明确问题。'
     return {'kind': 'knowledge', 'content': content}
 
 

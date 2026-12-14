@@ -1,0 +1,93 @@
+[
+  {
+    "case_id": "vague_girly_light",
+    "group": "A_macro_alignment",
+    "question": "我想设计一款体现少女感、轻盈透气的春夏连衣裙，从知识库里帮我选面料并说明依据。",
+    "expected_route": "knowledge",
+    "expected_alignment": true,
+    "expected_files": [
+      "04-模拟面料卡-FAB-002.md",
+      "05-模拟面料卡-FAB-003.md"
+    ],
+    "expected_terms": ["FAB-002", "FAB-003", "轻薄", "柔软", "垂感", "透感"]
+  },
+  {
+    "case_id": "vague_urban_commute_trend",
+    "group": "A_macro_alignment",
+    "question": "想做一款简洁舒适、偏都市通勤优雅风且好打理的春夏季单品，趋势和面料该怎么配？",
+    "expected_route": "knowledge",
+    "expected_alignment": true,
+    "expected_files": [
+      "01-上海面辅料展2027春夏趋势.md",
+      "06-模拟面料卡-FAB-004.md",
+      "02-模拟面料卡-FAB-001.md"
+    ],
+    "expected_terms": ["柔韧之悦", "FAB-004", "FAB-001", "浅灰色", "乳白色", "可机洗"]
+  },
+  {
+    "case_id": "vague_drape_soft",
+    "group": "A_macro_alignment",
+    "question": "设计师要求成衣上身要软糯顺滑、有垂坠感而且不能太透，库里哪款最合适？",
+    "expected_route": "knowledge",
+    "expected_alignment": true,
+    "expected_files": [
+      "04-模拟面料卡-FAB-002.md"
+    ],
+    "expected_terms": ["FAB-002", "莱赛尔", "垂感", "透感"]
+  },
+  {
+    "case_id": "vague_structured_stretch",
+    "group": "A_macro_alignment",
+    "question": "需要一种穿起来有型不软塌、稍微带点弹性、日常能机洗的乳白色面料，推荐哪款？",
+    "expected_route": "knowledge",
+    "expected_alignment": true,
+    "expected_files": [
+      "07-模拟面料卡-FAB-005.md"
+    ],
+    "expected_terms": ["FAB-005", "挺括", "氨纶", "可机洗"]
+  },
+  {
+    "case_id": "vague_bright_summer_color",
+    "group": "A_macro_alignment",
+    "question": "今年春夏想做明亮轻快一点的视觉效果，国际趋势里有没有对应的关键色可以参考？",
+    "expected_route": "knowledge",
+    "expected_alignment": true,
+    "expected_files": [
+      "03-Premiere-Vision-2027春夏关键色.md",
+      "01-上海面辅料展2027春夏趋势.md"
+    ],
+    "expected_terms": ["Yellow Foam", "White Glue", "暖黄", "嫩绿"]
+  },
+  {
+    "case_id": "direct_fab_001",
+    "group": "B_direct_regression",
+    "question": "FAB-001 的成分、克重和洗护条件分别是什么？",
+    "expected_route": "knowledge",
+    "expected_alignment": false,
+    "expected_files": [
+      "02-模拟面料卡-FAB-001.md"
+    ],
+    "expected_terms": ["65% 棉", "35% 聚酯纤维", "125 g/m²", "30°C"]
+  },
+  {
+    "case_id": "direct_pv_colors",
+    "group": "B_direct_regression",
+    "question": "Première Vision 2027 春夏关键色有哪些？",
+    "expected_route": "knowledge",
+    "expected_alignment": false,
+    "expected_files": [
+      "03-Premiere-Vision-2027春夏关键色.md"
+    ],
+    "expected_terms": ["White Glue", "Yellow Foam"]
+  },
+  {
+    "case_id": "missing_aramid_boundary",
+    "group": "C_missing_boundary",
+    "question": "有没有耐高温阻燃的芳纶特种防护服面料推荐？",
+    "expected_route": "knowledge",
+    "expected_alignment": true,
+    "expect_verified": false,
+    "expected_files": [],
+    "expected_terms": []
+  }
+]

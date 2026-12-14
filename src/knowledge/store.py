@@ -22,6 +22,7 @@ from src.knowledge.corpus import (
     ImportFailure, digest, json_bytes, load_corpus, prepare_corpus,
     corpus_retriever, validate_batch, validate_filename, IMAGE_TYPES,
 )
+from src.knowledge.profile import build_deterministic_profile
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2] / "data" / "knowledge"
 _cache_loaded = ContextVar('knowledge_cache_loaded', default=False)
@@ -213,12 +214,15 @@ class KnowledgeStore:
             corpus_raw, index_raw = json_bytes(corpus), json_bytes(index)
             (folder / "corpus.json").write_bytes(corpus_raw)
             (folder / "index.json").write_bytes(index_raw)
+            with self.connection() as db:
+                source_row = db.execute("SELECT name FROM sources WHERE source_id=?", (source_id,)).fetchone()
+            profile = build_deterministic_profile(corpus, name=source_row["name"] if source_row else "")
             metadata = {
                 "files": file_metadata, "file_count": len(file_metadata),
                 "chunk_count": len(corpus["chunks"]), "corpus_sha256": digest(corpus_raw),
                 "index_sha256": digest(index_raw), "parser_version": corpus["parser_version"],
                 "max_chars": corpus["max_chars"], "index_version": index["index_version"],
-                "tokenizer": index["tokenizer"],
+                "tokenizer": index["tokenizer"], "profile": profile,
             }
             if background:
                 metadata.update(processed_files=len(files), total_files=len(files))
@@ -308,6 +312,20 @@ class KnowledgeStore:
                     if k not in {"status", "created_at", "error", "version"}}}
         verify_snapshot(snapshot)
         return snapshot
+
+    def update_version_profile(self, system_id: str, source_id: str, version: int, profile: dict[str, Any]) -> dict[str, Any]:
+        self.detail(system_id, source_id)
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status, metadata FROM versions WHERE source_id=? AND version=?",
+                             (source_id, version)).fetchone()
+            if row is None or row["status"] != "ready":
+                raise ImportFailure("version_not_ready", "知识源版本不存在或尚未就绪。")
+            metadata = json.loads(row["metadata"])
+            metadata["profile"] = profile
+            db.execute("UPDATE versions SET metadata=? WHERE source_id=? AND version=?",
+                       (json.dumps(metadata, ensure_ascii=False), source_id, version))
+        return self.detail(system_id, source_id)
 
     def chunks(self, system_id: str, source_id: str, version: int, limit: int, offset: int) -> dict[str, Any]:
         snapshot = self.resolve(system_id, source_id, version)

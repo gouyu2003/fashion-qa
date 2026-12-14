@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from src.knowledge.corpus import BACKGROUND_SUFFIXES, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, ImportFailure
 from src.knowledge.embedding import EmbeddingError, RetrievalMode, index_status, start_index
+from src.knowledge.profile import load_or_build_profile, synthesize_semantic_profile
 from src.knowledge.store import KnowledgeStore, embedding_root
 from src.runtime.system import DEFAULT_CATALOG_PATH, lexical_retriever, pin_source_embedding, resolve_system, retriever_from_snapshot
 
@@ -193,3 +194,26 @@ def source_image(source_id: str, version: int, filename: str, request: Request, 
         'Cache-Control': 'private, no-store, no-transform',
         'X-Content-Type-Options': 'nosniff',
     })
+
+
+@router.post('/sources/{source_id}/versions/{version}/profile')
+def build_source_profile(source_id: str, version: int, request: Request):
+    from src.llm import DEFAULT_GENERATION_MODEL
+    store = get_store(request)
+    try:
+        source = store.resolve(scope(), source_id, version)
+        source['source_type'] = 'document_corpus'
+        base_profile = load_or_build_profile(source)
+        if base_profile is None:
+            raise ImportFailure('profile_unavailable', '当前知识源版本暂不支持生成语义画像。')
+        model_name = os.getenv('DEEPSEEK_MODEL', '').strip() or DEFAULT_GENERATION_MODEL
+        enriched = synthesize_semantic_profile(base_profile, {
+            'model_name': model_name, 'temperature': 0.0, 'max_tokens': 1024,
+        })
+        store.update_version_profile(scope(), source_id, version, enriched)
+        return {'source_id': source_id, 'version': version, 'profile': enriched}
+    except ImportFailure as exc:
+        raise HTTPException(status_code=404 if exc.code in {'source_not_found', 'version_not_ready'} else 422,
+                            detail={'code': exc.code, 'message': str(exc)}) from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail={'code': 'profile_generation_failed', 'message': str(exc)}) from exc

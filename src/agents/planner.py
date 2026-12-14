@@ -25,6 +25,15 @@ def default_llm(agent_config: dict[str, Any] | None = None) -> ChatLike:
 
 def build_prompt(state:AgentState,system_prompt:str) -> str:
     parts = [system_prompt,"",f"原始问题:{state['question']}",""]
+    aligned_queries = [q for q in (state.get("aligned_queries") or []) if isinstance(q, str) and q.strip()]
+    alignment_note = str(state.get("alignment_note") or "").strip()
+    if aligned_queries or alignment_note:
+        parts += ["需求翻译与知识库对齐线索："]
+        if alignment_note:
+            parts.append(f"- 映射说明：{alignment_note}")
+        if aligned_queries:
+            parts.append(f"- 建议检索维度：{json.dumps(aligned_queries, ensure_ascii=False)}")
+        parts.append("")
     if state.get("conflict_flag"):
         parts += [
             "上次检索的证据存在冲突，请换一种分解方式重新规划：",

@@ -53,6 +53,20 @@ def _build_default_graph(context: RunContext, usage_collector: LLMUsageCollector
                 agents[key] = {**agent, '_topic_search': True}
         snapshot = {**snapshot, 'agents': agents}
         context = context.model_copy(update={'config_snapshot': snapshot})
+    if chat_config.get('policy_version') == 'chat-hybrid-v5' or snapshot.get('_chat_resolution'):
+        from src.runtime.chat_context import knowledge_alignment_instructions
+        align_text = knowledge_alignment_instructions(snapshot, snapshot.get('_chat_resolution'))
+        if align_text:
+            agents = dict(snapshot['agents'])
+            has_planner = any(a.get('role') == 'planner' for a in agents.values())
+            target_roles = {'planner'} if has_planner else {'lead', 'expert'}
+            for key, agent in agents.items():
+                if agent.get('role') in target_roles:
+                    model = agent['model_config']
+                    agents[key] = {**agent, 'model_config': {**model,
+                        'system_prompt': model['system_prompt'] + align_text}}
+            snapshot = {**snapshot, 'agents': agents}
+            context = context.model_copy(update={'config_snapshot': snapshot})
     if snapshot.get('schema_version') == '3':
         from src.runtime.protocol_runtime import build_protocol_graph
         return build_protocol_graph(context, usage_collector)
@@ -343,6 +357,10 @@ class RunService:
                         state.update(verification_applicable=bool(knowledge_question), verified=False,
                                      failure_type='none', supporting_evidence=[])
                     execution_context = context.model_copy(update={'question': knowledge_question if hybrid else resolution['resolved_question']})
+                    if hybrid and chat['config'].get('policy_version') == 'chat-hybrid-v5':
+                        execution_context = execution_context.model_copy(
+                            update={'config_snapshot': {**execution_context.config_snapshot, '_chat_resolution': resolution}}
+                        )
                 yield make_event('node_completed', node='chat_context', cycle=1,
                                  duration_ms=max(0, round((self.clock()-context_started)*1000)),
                                  payload={'agent_name': '上下文理解', 'output': _public_mapping(state,
