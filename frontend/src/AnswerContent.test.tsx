@@ -63,3 +63,15 @@ it('renders compact source pills and sends the same evidence index for pills and
   fireEvent.click(marker)
   expect(select.mock.calls).toEqual([[0, pill], [0, marker]])
 })
+
+it('does not treat single tilde numeric ranges as strikethrough while keeping double tilde strikethrough', () => {
+  const { container } = render(<AnswerContent result={{
+    verified: true,
+    answer: 'B 类指标：pH 4.0~8.5，C 类指标：pH 4.0~9.0；~~旧标准已废止~~。',
+  }} />)
+  expect(screen.getByText(/pH 4\.0~8\.5/)).toBeInTheDocument()
+  expect(screen.getByText(/pH 4\.0~9\.0/)).toBeInTheDocument()
+  const deleted = container.querySelectorAll('del')
+  expect(deleted).toHaveLength(1)
+  expect(deleted[0]).toHaveTextContent('旧标准已废止')
+})

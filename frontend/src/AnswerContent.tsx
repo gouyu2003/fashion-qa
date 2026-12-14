@@ -66,7 +66,7 @@ function AnswerMarkdown({ text, evidence, onCitationSelect }: {
 }) {
   const citations = onCitationSelect && evidence.length ? { evidence, select: onCitationSelect } : null
   return <CitationContext.Provider value={citations}>
-    <ReactMarkdown remarkPlugins={[remarkGfm]}
+    <ReactMarkdown remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
       rehypePlugins={citations ? [withCitationMarkers(evidence.length)] : undefined}
       components={citations ? citationComponents : undefined}>{text}</ReactMarkdown>
   </CitationContext.Provider>

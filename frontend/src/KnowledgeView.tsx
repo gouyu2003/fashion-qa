@@ -291,7 +291,7 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
         </dl>
       </div> : null}
       {kind === 'trend' && !chunk.location_kind
-        ? <div className="knowledge-chunk-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{chunk.text}</ReactMarkdown></div>
+        ? <div className="knowledge-chunk-markdown"><ReactMarkdown remarkPlugins={[[remarkGfm, { singleTilde: false }]]}>{chunk.text}</ReactMarkdown></div>
         : <p>{chunk.text}</p>}
     </article>
   }
