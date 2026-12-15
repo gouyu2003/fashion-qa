@@ -113,7 +113,73 @@ Copy-Item .env.example .env
 | `SERPER_API_KEY` | 选填；使用 Serper Google 搜索时填写 |
 | `MAQA_WEB_SEARCH_DISABLED` | 设为 `1` 时强制禁用全部外部联网请求 |
 
-若在本机使用 SearXNG，需提前启动 Docker 容器并打开 JSON 输出格式；当 `MAQA_DISABLE_MODEL_CALLS=1` 时，外部联网调用同样会自动关闭。
+若在本机使用 SearXNG，需提前启动 Docker 容器并打开 JSON 输出格式；当 `MAQA_DISABLE_MODEL_CALLS=1` 时，外部联网调用同样会自动关闭。若不希望部署 Docker，可将 `MAQA_WEB_SEARCH_PROVIDER` 改为 `bocha` / `tavily` / `serper` 并填写对应 API Key，或设为 `disabled` 关闭联网搜索。
+
+#### 本机 Docker SearXNG 启动步骤
+
+1. 在仓库外新建配置目录并写入 `settings.yml`（关键是启用 `json` 输出并开启当前网络可访问的搜索引擎）：
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\tools\searxng" | Out-Null
+@'
+use_default_settings: true
+
+server:
+  secret_key: "change-this-to-a-random-local-key"
+  limiter: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "zh-CN"
+  formats:
+    - html
+    - json
+
+engines:
+  - name: bing
+    engine: bing
+    shortcut: bi
+    disabled: false
+  - name: baidu
+    engine: baidu
+    shortcut: bd
+    disabled: false
+  - name: sogou
+    engine: sogou
+    shortcut: sg
+    disabled: false
+  - name: wikipedia
+    engine: wikipedia
+    shortcut: wp
+    disabled: true
+  - name: google
+    engine: google
+    disabled: true
+  - name: duckduckgo
+    engine: duckduckgo
+    disabled: true
+'@ | Set-Content -Encoding UTF8 "$env:USERPROFILE\tools\searxng\settings.yml"
+```
+
+2. 首次创建并启动容器（端口仅绑定本机回环 `127.0.0.1:8080`）：
+
+```powershell
+docker run -d --name fashion-qa-searxng -p 127.0.0.1:8080:8080 -v "$env:USERPROFILE\tools\searxng:/etc/searxng" searxng/searxng
+```
+
+后续重启电脑后，只需重新启动已有容器：
+
+```powershell
+docker start fashion-qa-searxng
+```
+
+3. 验证 JSON 接口已就绪（返回结果列表即成功）：
+
+```powershell
+Invoke-RestMethod "http://127.0.0.1:8080/search?q=cotton&format=json" | Select-Object -ExpandProperty results | Select-Object -First 3 title, url
+```
 
 ### 前端
 
