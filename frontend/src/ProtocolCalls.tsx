@@ -12,7 +12,10 @@ export default function ProtocolCalls({ calls }: { calls?: Record<string, Protoc
       {c.output.request_error && <RequestErrorDetails error={c.output.request_error} />}
       <p>实例：{c.agent_id} · 阶段：{c.stage_id} · 任务：{c.task_id}</p><small>调用：{c.call_id}</small>
       {c.input.task.instruction && <p>任务：{c.input.task.instruction}</p>}
-      {c.output.action && <p>下一步：{c.output.action === 'dispatch' ? '继续分派' : '提交审核'} · {c.output.reason}</p>}
+      {c.output.thought && <p>推理：{c.output.thought}</p>}
+      {c.output.action && <p>下一步：{({ dispatch: '继续分派', review: '提交审核', react_continue: '继续检索', react_finish: '结束检索进入审核' })[c.output.action] ?? c.output.action}{c.output.react_action ? `（${c.output.react_action}）` : ''}{c.output.reason ? ` · ${c.output.reason}` : ''}</p>}
+      {c.output.query && <p>查询词：{c.output.query}</p>}
+      {c.output.observation && <p>工具观测：{c.output.observation}</p>}
       {c.output.tasks?.map(t => <p key={t.task_id}>{t.task_id} → {t.agent_id}：{t.instruction}</p>)}
       {c.output.summary && <p>{c.output.summary}</p>}
       {c.output.answer && <p>观点：{c.output.answer}</p>}

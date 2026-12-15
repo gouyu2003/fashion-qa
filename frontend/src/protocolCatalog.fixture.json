@@ -592,6 +592,89 @@
         }
       },
       "description": "独立提案、质疑、修订与裁决。"
+    },
+    {
+      "template_id": "react",
+      "name": "ReAct 推理检索",
+      "spec": {
+        "language_version": "2",
+        "family": "react",
+        "slots": {
+          "agent": {
+            "role": "expert",
+            "minimum": 1,
+            "maximum": 1
+          },
+          "reviewer": {
+            "role": "answer_validator",
+            "minimum": 1,
+            "maximum": 1
+          }
+        },
+        "entry_stage": "reason_act",
+        "stages": [
+          {
+            "stage_id": "reason_act",
+            "kind": "react",
+            "slot": "agent",
+            "mode": "sequential",
+            "reads": [
+              "reason_act"
+            ],
+            "routes": [
+              {
+                "condition": "react_continue",
+                "target": "reason_act"
+              },
+              {
+                "condition": "react_finish",
+                "target": "review"
+              },
+              {
+                "condition": "fallback",
+                "target": "review"
+              }
+            ],
+            "max_visits": 5,
+            "on_limit": "review",
+            "instructions": "",
+            "share_evidence": true,
+            "peer_policy": "all"
+          },
+          {
+            "stage_id": "review",
+            "kind": "review",
+            "slot": "reviewer",
+            "mode": "sequential",
+            "reads": [
+              "reason_act"
+            ],
+            "routes": [
+              {
+                "condition": "always",
+                "target": "END"
+              }
+            ],
+            "max_visits": 1,
+            "on_limit": "END",
+            "instructions": "",
+            "share_evidence": true,
+            "peer_policy": "all"
+          }
+        ],
+        "limits": {
+          "max_node_calls": 60,
+          "max_llm_calls": 80,
+          "max_reserved_tokens": 1000000,
+          "timeout_seconds": 600,
+          "node_timeout_seconds": 120
+        },
+        "retry_limits": {
+          "retrieval": 3,
+          "planning": 2
+        }
+      },
+      "description": "围绕本地与按需联网工具多轮拆解检索、改写重搜，最终统一审核。"
     }
   ],
   "capabilities": {
@@ -636,7 +719,8 @@
         "single_expert": 1,
         "multi_expert": 2,
         "lead": 3,
-        "debate": 4
+        "debate": 4,
+        "react": 2
       },
       "parallel_kinds": [
         "propose",
@@ -696,7 +780,8 @@
         "lead",
         "dispatch",
         "review",
-        "answer"
+        "answer",
+        "react"
       ],
       "conditions": [
         "always",
@@ -706,7 +791,9 @@
         "lead_review",
         "fallback",
         "insufficient_retry",
-        "conflict_retry"
+        "conflict_retry",
+        "react_continue",
+        "react_finish"
       ],
       "roles": [
         "planner",
@@ -757,6 +844,10 @@
           "lead",
           "dispatch",
           "review"
+        ],
+        "react": [
+          "react",
+          "review"
         ]
       },
       "family_min_stages": {
@@ -764,7 +855,8 @@
         "single_expert": 1,
         "multi_expert": 2,
         "lead": 3,
-        "debate": 4
+        "debate": 4,
+        "react": 2
       },
       "parallel_kinds": [
         "propose",
@@ -818,6 +910,12 @@
         "answer": [
           "always",
           "fallback"
+        ],
+        "react": [
+          "always",
+          "fallback",
+          "react_continue",
+          "react_finish"
         ]
       }
     }

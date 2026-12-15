@@ -167,3 +167,196 @@ def debate_message(stage, agent_id, config, input_data, local, usage):
         parsed = answer_validator.parse_verification(json.dumps(result), local, require_citations=True)
         result.update(parsed)
     return {**result, 'model_diagnostics': diagnostics, 'evidence_chunks': local['evidence_chunks']}
+
+
+class ReActAction(StrictSpec):
+    """Structured Thought/Action output for a single bounded ReAct iteration."""
+
+    thought: str = Field(min_length=1, max_length=2000)
+    action: Literal['local_search', 'web_search', 'finish']
+    query: str = Field(default='', max_length=500)
+    keywords: list[str] = Field(default_factory=list, max_length=6)
+    summary: str = Field(default='', max_length=4000)
+
+    @model_validator(mode='after')
+    def check_action_fields(self):
+        if self.action in ('local_search', 'web_search') and not self.query.strip():
+            raise SchemaViolation('missing_query', '检索动作必须提供非空 query。', 'query')
+        if self.action == 'finish' and not self.summary.strip():
+            raise SchemaViolation('missing_summary', '结束动作必须提供 summary 说明。', 'summary')
+        return self
+
+
+def _react_prior_state(reads: list[dict]) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """Reconstruct cumulative ReAct history, sub-questions, local evidence, and web evidence."""
+    for call in reversed(reads):
+        if call.get('kind') == 'react' and isinstance(call.get('output'), dict):
+            out = call['output']
+            return (
+                list(out.get('react_history') or []),
+                list(out.get('sub_questions') or []),
+                list(out.get('evidence_chunks') or []),
+                list(out.get('web_evidence') or []),
+            )
+    return [], [], [], []
+
+
+def _merge_local_groups(existing: list[dict], new_group: dict) -> tuple[list[dict], int]:
+    seen_ids = {c.get('evidence_id') for g in existing for c in g.get('chunks', []) if c.get('evidence_id')}
+    fresh = [c for c in new_group.get('chunks', []) if c.get('evidence_id') not in seen_ids]
+    if not fresh:
+        return existing, 0
+    return [*existing, {**new_group, 'chunks': fresh}], len(fresh)
+
+
+def _merge_web_results(existing: list[dict], results: list[dict]) -> tuple[list[dict], list[dict]]:
+    seen_urls = {str(item.get('url') or '').strip() for item in existing if item.get('url')}
+    merged = list(existing)
+    added = []
+    for item in results:
+        url = str(item.get('url') or '').strip()
+        if not url or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        entry = {**item, 'web_id': f'W{len(merged) + 1}'}
+        merged.append(entry)
+        added.append(entry)
+    return merged, added
+
+
+def _execute_react_tool(
+    decision: ReActAction,
+    *,
+    round_no: int,
+    config: dict,
+    retriever,
+    allow_web_search: bool,
+    local_groups: list[dict],
+    sub_questions: list[dict],
+    web_items: list[dict],
+    history: list[dict],
+) -> tuple[str, list[dict], list[dict], list[dict], list[dict], bool]:
+    """Execute one ReAct tool action cleanly with duplicate-query and permission guards."""
+    query = decision.query.strip()
+    norm_key = (decision.action, ' '.join(query.casefold().split()))
+    seen_keys = {
+        (item.get('action'), ' '.join(str(item.get('query') or '').casefold().split()))
+        for item in history
+        if item.get('action') in ('local_search', 'web_search')
+    }
+    if decision.action == 'finish':
+        return '准备汇总已有证据并进入最终审核。', local_groups, [], sub_questions, web_items, True
+    if norm_key in seen_keys:
+        repeat_count = sum(1 for item in history if item.get('duplicate_skipped'))
+        obs = f'跳过重复检索：此前已查过相同 {decision.action} 条件「{query}」。请换用不同关键词、改换工具或选择 finish。'
+        return obs, local_groups, [], sub_questions, web_items, repeat_count >= 1
+    if decision.action == 'local_search':
+        from src.agents.retriever import retriever_fn
+        from src.runtime.nodes import evidence_ids
+
+        sq = {'id': f'sq_react_{round_no}', 'question': query, 'keywords': list(decision.keywords), 'depends_on': []}
+        retrieved = retriever_fn({'question': query, 'sub_questions': [sq]}, retriever=retriever, agent_config=config)
+        stamped = evidence_ids(retrieved['evidence_chunks'])
+        new_group = stamped[0] if stamped else {'sq_id': sq['id'], 'chunks': [], 'sufficiency': 'unknown'}
+        merged_local, added_count = _merge_local_groups(local_groups, new_group)
+        next_sqs = [*sub_questions, sq]
+        total_hits = len(new_group.get('chunks', []))
+        if added_count == 0:
+            obs = f'本地检索「{query}」命中 {total_hits} 条，无新增不重复片段（可能与前序轮次重复或未覆盖）。'
+        else:
+            previews = '；'.join(f"{c.get('filename') or c.get('doc_id') or c.get('source_title') or ''}: {c.get('text', '')[:140]}" for c in merged_local[-1]['chunks'][:3])
+            obs = f'本地检索「{query}」新增 {added_count} 条证据（总命中 {total_hits} 条）：{previews}'
+        return obs, merged_local, ([merged_local[-1]] if added_count else []), next_sqs, web_items, False
+
+    if not allow_web_search:
+        obs = '联网搜索未开启（当前会话仅允许 local_search 或 finish），未发起外部网络请求。'
+        return obs, local_groups, [], sub_questions, web_items, False
+
+    from src.knowledge.web_search import WebSearchError, search_web
+    try:
+        payload = search_web(query)
+        merged_web, added = _merge_web_results(web_items, payload.get('results') or [])
+        if not added:
+            obs = f'联网搜索「{query}」未获取到新的可用外部网页结果。'
+        else:
+            previews = '；'.join(f"[{r['web_id']}] {r.get('title', '')}: {r.get('snippet', '')[:120]}" for r in added[:4])
+            obs = f'联网搜索「{query}」新增 {len(added)} 条外部来源：{previews}'
+        return obs, local_groups, [], sub_questions, merged_web, False
+    except WebSearchError as exc:
+        return f'联网搜索暂不可用：{exc}', local_groups, [], sub_questions, web_items, False
+
+
+def react_step(stage, agent_id, config, source, input_data, usage, *, retriever, allow_web_search: bool = False):
+    """Execute one bounded Thought/Action/Observation ReAct turn."""
+    history, sub_questions, local_groups, web_items = _react_prior_state(input_data['reads'])
+    round_no = len(history) + 1
+    max_steps = getattr(stage, 'max_visits', 5) or 5
+    remaining = max(0, max_steps - round_no)
+    allowed_actions = ['local_search', 'web_search', 'finish'] if allow_web_search else ['local_search', 'finish']
+    evidence_brief = [
+        {'sq_id': g.get('sq_id'), 'docs': [c.get('doc_id') for c in g.get('chunks', [])], 'chunk_count': len(g.get('chunks', []))}
+        for g in local_groups
+    ]
+    web_brief = [{'web_id': w.get('web_id'), 'title': w.get('title'), 'snippet': str(w.get('snippet') or '')[:160]} for w in web_items]
+    prompt = config['model_config']['system_prompt'] + '\n' + json.dumps({
+        'stage': 'react',
+        'round': round_no,
+        'max_steps': max_steps,
+        'remaining_steps_after_this': remaining,
+        'question': input_data['question'],
+        'instructions': getattr(stage, 'instructions', ''),
+        'allowed_actions': allowed_actions,
+        'web_search_enabled': allow_web_search,
+        'react_history': history,
+        'collected_local_evidence_summary': evidence_brief,
+        'collected_web_evidence_summary': web_brief,
+        'output_schema': ReActAction.model_json_schema(),
+        'rules': (
+            'Return exactly one JSON object matching output_schema with no Markdown or extra text. '
+            'Use short, focused, single-topic queries when searching; avoid repeating identical queries. '
+            'For complex multi-part questions, split local product/standard lookups (local_search) '
+            'from external trend/certification lookups (web_search, only if allowed_actions includes web_search). '
+            'If remaining_steps_after_this == 0 or sufficient evidence (or clear boundary) is gathered, prefer action="finish" with a concise summary.'
+        ),
+    }, ensure_ascii=False)
+    result, diagnostics = invoke_json(
+        answer_validator.default_llm(config),
+        prompt,
+        config.get('failure_handling', {}).get('max_retries', 2),
+        usage,
+        validate=lambda data: ReActAction.model_validate(data),
+        max_tokens=config['model_config']['max_tokens'],
+    )
+    if result is None:
+        from src.runtime.protocol_runtime import ProtocolExecutionError
+        raise ProtocolExecutionError('ReAct 智能体未返回合法的推理动作。')
+    decision = ReActAction.model_validate(result)
+    obs, merged_local, newly_retrieved, next_sqs, merged_web, should_finish = _execute_react_tool(
+        decision, round_no=round_no, config=config, retriever=retriever, allow_web_search=allow_web_search,
+        local_groups=local_groups, sub_questions=sub_questions, web_items=web_items, history=history,
+    )
+    duplicate_skipped = obs.startswith('跳过重复检索：')
+    step_record = {
+        'round': round_no,
+        'thought': decision.thought,
+        'action': decision.action,
+        'query': decision.query.strip(),
+        'keywords': list(decision.keywords),
+        'observation': obs,
+        **({'duplicate_skipped': True} if duplicate_skipped else {}),
+    }
+    return {
+        'thought': decision.thought,
+        'action': 'react_finish' if should_finish else 'react_continue',
+        'react_action': decision.action,
+        'query': decision.query.strip(),
+        'keywords': list(decision.keywords),
+        'summary': decision.summary,
+        'observation': obs,
+        'sub_questions': next_sqs,
+        'evidence_chunks': merged_local,
+        'retrieved_evidence_chunks': newly_retrieved,
+        'web_evidence': merged_web,
+        'react_history': [*history, step_record],
+        'model_diagnostics': diagnostics,
+    }

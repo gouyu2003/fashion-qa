@@ -179,7 +179,7 @@ export default function ProtocolsView({ disabled, active = true, onReturnToSyste
                   checked={fields.spec.stages.some(s => s.kind === 'plan')} onChange={e => setFields({ ...fields,
                     spec: togglePlanner(fields.spec, e.target.checked, templates.find(t => t.template_id === 'multi_expert')!.spec) })}>启用规划阶段</Checkbox>}
                 <Tag>{fields.spec.stages.length} 个阶段</Tag>
-                <Button disabled={locked || fields.spec.family === 'single_expert' || fields.spec.stages.length >= (capability?.max_stages ?? 0)}
+                <Button disabled={locked || fields.spec.family === 'single_expert' || fields.spec.family === 'react' || fields.spec.stages.length >= (capability?.max_stages ?? 0)}
                   onClick={() => specPatch({ stages: [...fields.spec.stages, { ...structuredClone(fields.spec.stages[0]), stage_id: `stage_${Date.now()}` }] })}>添加阶段</Button>
               </div>
             </header>

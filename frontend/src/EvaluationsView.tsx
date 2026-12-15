@@ -57,7 +57,7 @@ export default function EvaluationsView() {
   const [bootstrapSamples, setBootstrapSamples] = useState(2000)
   const [referenceIndex, setReferenceIndex] = useState<number | null>(null)
   const [executionMode, setExecutionMode] = useState('sequential')
-  const [advanced, setAdvanced] = useState({ expert_count: 2, retrieval_retries: 3, plan_retries: 2, lead_rounds: 2, debate_rounds: 2 })
+  const [advanced, setAdvanced] = useState({ expert_count: 2, retrieval_retries: 3, plan_retries: 2, lead_rounds: 2, debate_rounds: 2, react_steps: 4 })
   const [limits, setLimits] = useState({ max_node_calls: 60, max_llm_calls: 40, max_reserved_tokens: 1000000, timeout_seconds: 600, node_timeout_seconds: 120 })
   const [showArchived, setShowArchived] = useState(false)
   const [jobSearch, setJobSearch] = useState('')
@@ -196,7 +196,7 @@ export default function EvaluationsView() {
     setPrimaryMetric(String(request.primary_metric ?? 'f1')); setBootstrapSamples(number('bootstrap_samples', 2000))
     setReferenceIndex(typeof request.reference_index === 'number' ? request.reference_index : null)
     setExecutionMode(String(request.execution_mode ?? 'sequential'))
-    setAdvanced({ expert_count: number('expert_count', 2), retrieval_retries: number('retrieval_retries', 3), plan_retries: number('plan_retries', 2), lead_rounds: number('lead_rounds', 2), debate_rounds: number('debate_rounds', 2) })
+    setAdvanced({ expert_count: number('expert_count', 2), retrieval_retries: number('retrieval_retries', 3), plan_retries: number('plan_retries', 2), lead_rounds: number('lead_rounds', 2), debate_rounds: number('debate_rounds', 2), react_steps: number('react_steps', 4) })
     setLimits((request.limits as typeof limits) ?? { max_node_calls: 60, max_llm_calls: 40, max_reserved_tokens: 1000000, timeout_seconds: 600, node_timeout_seconds: 120 })
     setSavedPlanId(planId); setCopiedFromJobId(request.copied_from_job_id as string | undefined)
     setPreflight(undefined); closeDetail(); setStep(0); setView('create')
@@ -327,7 +327,7 @@ export default function EvaluationsView() {
               <label>基线专家执行方式<Select aria-label="基线专家执行方式" value={executionMode} options={[{ value: 'sequential', label: '顺序' }, { value: 'parallel', label: '并行' }]} onChange={setExecutionMode} /></label>
               <Space wrap>{([
                 ['expert_count', '基线专家数', 2, 3], ['retrieval_retries', '检索重试上限', 0, 3], ['plan_retries', '规划重试上限', 0, 2],
-                ['lead_rounds', 'Lead 回合数', 1, 4], ['debate_rounds', 'Debate 回合数', 1, 5],
+                ['lead_rounds', 'Lead 回合数', 1, 4], ['debate_rounds', 'Debate 回合数', 1, 5], ['react_steps', 'ReAct 步数上限', 1, 8],
               ] as const).map(([key, label, min, max]) => <label key={key}>{label}<InputNumber aria-label={label} min={min} max={max} value={advanced[key]} onChange={v => setAdvanced(old => ({ ...old, [key]: v ?? min }))} /></label>)}</Space>
               <Space wrap>{([
                 ['max_node_calls', '单题节点上限', 1, 120], ['max_llm_calls', '单题模型调用上限', 1, 160], ['max_reserved_tokens', '单题预留 Token 上限', 1, 4000000],

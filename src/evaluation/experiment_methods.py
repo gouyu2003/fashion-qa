@@ -17,7 +17,7 @@ from src.runtime.system_store import fingerprint
 
 TEMPLATES = {'single_rag': 'single_expert', 'pipeline_fixed': 'pipeline',
              'pipeline_adaptive': 'pipeline_feedback', 'multi_expert': 'multi_expert',
-             'lead': 'lead', 'debate': 'debate'}
+             'lead': 'lead', 'debate': 'debate', 'react': 'react'}
 ADAPTER_VERSION = 'hotpotqa-context-v1'
 
 
@@ -46,7 +46,7 @@ def method_definition(config, method):
         defaults = {t['agent_type']: t['defaults'] for t in templates()}
         instances, bindings = [], {}
         for slot, contract in spec['slots'].items():
-            count = config.expert_count if contract['role'] == 'expert' and method != 'single_rag' else 1
+            count = config.expert_count if contract['role'] == 'expert' and method not in ('single_rag', 'react') else 1
             bindings[slot] = []
             for i in range(count):
                 instance = deepcopy(defaults[contract['role']])
@@ -80,6 +80,8 @@ def method_definition(config, method):
     if method == 'debate':
         for kind in ('critique', 'revise', 'review'):
             stages[kind]['max_visits'] = config.debate_rounds
+    if method == 'react':
+        stages['react']['max_visits'] = config.react_steps + 1
     for instance in instances:
         role = instance['agent_type']
         instance['top_k'] = config.top_k

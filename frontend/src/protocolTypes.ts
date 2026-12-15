@@ -1,6 +1,6 @@
-export type ProtocolKind = 'plan' | 'retrieve' | 'propose' | 'critique' | 'revise' | 'lead' | 'dispatch' | 'review' | 'answer'
+export type ProtocolKind = 'plan' | 'retrieve' | 'propose' | 'critique' | 'revise' | 'lead' | 'dispatch' | 'review' | 'answer' | 'react'
 export interface ProtocolSpec {
-  language_version: '1' | '2'; family: 'pipeline' | 'lead' | 'debate' | 'single_expert' | 'multi_expert'
+  language_version: '1' | '2'; family: 'pipeline' | 'lead' | 'debate' | 'single_expert' | 'multi_expert' | 'react'
   retry_limits?: { retrieval: number; planning: number }
   slots: Record<string, { role: string; minimum: number; maximum: number }>
   entry_stage: string
@@ -27,7 +27,7 @@ export interface ProtocolCall {
   usage: { call_count: number; total_tokens?: number | null }
   output: import('./types').RunResult & {
     error?: string
-    action?: string; summary?: string; reason?: string; change_note?: string
+    action?: string; react_action?: string; thought?: string; query?: string; observation?: string; summary?: string; reason?: string; change_note?: string
     tasks?: { task_id: string; agent_id: string; instruction: string }[]
     critiques?: { target_call_id: string; stance: string; issue: string; evidence_ids: string[] }[]
     responses?: { critique_call_id: string; accepted: boolean; response: string }[]

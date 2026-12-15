@@ -116,9 +116,15 @@ def execute_phase(stage, agent_id, config, source, input_data, usage):
     if stage.kind == 'lead':
         from src.runtime.protocol_agents import lead_decision
         return lead_decision(config, input_data, usage)
-    if stage.kind in ('propose', 'dispatch', 'critique', 'revise', 'answer', 'retrieve'):
+    if stage.kind in ('propose', 'dispatch', 'critique', 'revise', 'answer', 'retrieve', 'react'):
         retriever = retriever_from_snapshot({'source': source, 'retrieval_mode': source.get('retrieval_mode')},
                                             remaining=usage.after_invoke if usage else None)
+    if stage.kind == 'react':
+        from src.runtime.protocol_agents import react_step
+        return react_step(
+            stage, agent_id, config, source, input_data, usage,
+            retriever=retriever, allow_web_search=bool(config.pop('_allow_web_search', False)),
+        )
     if stage.kind in ('propose', 'dispatch', 'critique', 'revise', 'answer'):
         task = input_data['task']
         if stage.kind == 'dispatch':
@@ -154,7 +160,13 @@ def execute_phase(stage, agent_id, config, source, input_data, usage):
         revisions = [c['output'].get('answer', '').strip().casefold() for c in input_data['reads'] if c['kind'] == 'revise']
         if revisions:
             result['consensus_status'] = 'agreement' if all(revisions) and len(set(revisions)) == 1 else 'disagreement' if any(revisions) else 'insufficient'
-        return {**result, 'evidence_chunks': local['evidence_chunks'], 'sub_questions': local['sub_questions']}
+        web_evidence = []
+        for c in reversed(input_data['reads']):
+            if c.get('output', {}).get('web_evidence'):
+                web_evidence = deepcopy(c['output']['web_evidence'])
+                break
+        return {**result, 'evidence_chunks': local['evidence_chunks'], 'sub_questions': local['sub_questions'],
+                **({'web_evidence': web_evidence} if web_evidence else {})}
     raise ProtocolExecutionError('协议阶段能力尚未注册。')
 
 
@@ -190,6 +202,8 @@ def build_protocol_graph(context, usage):
             invocation_index = guard.start_node()
             config = deepcopy(snapshot['agents'][agent_id])
             config['_request_timeout'] = guard.remaining()
+            if stage.kind == 'react':
+                config['_allow_web_search'] = bool(snapshot.get('_web_search_enabled'))
             call_id = str(uuid4())
             metadata = dict(call_id=call_id, invocation_index=invocation_index, agent_id=agent_id, stage_id=stage.stage_id, round=round_no,
                             task_id=task['task_id'], kind=stage.kind, agent_name=config['agent_name'], agent_type=config['role'])
@@ -239,6 +253,7 @@ def build_protocol_graph(context, usage):
                 call = {**metadata, 'input': input_data, 'output': result, 'status': 'completed', 'usage': asdict(child.snapshot())}
                 update = {'protocol_calls': {call_id: call}}
                 if stage.kind == 'review' or (v2 and stage.kind == 'answer'): update.update(result)
+                elif v2 and stage.kind == 'react' and result.get('web_evidence'): update['web_evidence'] = result['web_evidence']
                 usage.record_output(call_id, update)
                 writer(dict(event_type='node_completed', node=agent_id, cycle=round_no,
                             duration_ms=round((monotonic() - start) * 1000), payload={**metadata, 'output': update}))
@@ -269,6 +284,8 @@ def build_protocol_graph(context, usage):
                 or (route.condition == 'unverified' and result.get('verified') is not True)
                 or (route.condition == 'lead_dispatch' and result.get('action') == 'dispatch')
                 or (route.condition == 'lead_review' and result.get('action') == 'review')
+                or (v2 and route.condition == 'react_continue' and result.get('action') == 'react_continue')
+                or (v2 and route.condition == 'react_finish' and result.get('action') == 'react_finish')
                 or (v2 and route.condition == 'insufficient_retry' and not result.get('verified') and result.get('failure_type') == 'insufficient' and counters['retrieval_retry_count'] < spec.retry_limits.retrieval)
                 or (v2 and route.condition == 'conflict_retry' and not result.get('verified') and result.get('failure_type') == 'conflict' and counters['plan_retry_count'] < spec.retry_limits.planning))
             if match:

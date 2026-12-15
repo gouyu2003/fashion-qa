@@ -364,10 +364,12 @@ class RunService:
                         state.update(verification_applicable=bool(knowledge_question), verified=False,
                                      failure_type='none', supporting_evidence=[], web_evidence=[])
                     execution_context = context.model_copy(update={'question': knowledge_question if hybrid else resolution['resolved_question']})
+                    extra_snapshot = {'_web_search_enabled': web_search_enabled}
                     if hybrid and chat['config'].get('policy_version') in ALIGNED_POLICY_VERSIONS:
-                        execution_context = execution_context.model_copy(
-                            update={'config_snapshot': {**execution_context.config_snapshot, '_chat_resolution': resolution}}
-                        )
+                        extra_snapshot['_chat_resolution'] = resolution
+                    execution_context = execution_context.model_copy(
+                        update={'config_snapshot': {**execution_context.config_snapshot, **extra_snapshot}}
+                    )
                 yield make_event('node_completed', node='chat_context', cycle=1,
                                  duration_ms=max(0, round((self.clock()-context_started)*1000)),
                                  payload={'agent_name': '上下文理解', 'output': _public_mapping(state,
@@ -495,7 +497,8 @@ class RunService:
                     and state.get('verified') is not True
                     and state.get('failure_type') == 'insufficient'
                 )
-                if web_search_enabled and (needs_web_search or insufficient_knowledge):
+                pre_collected_web = list(state.get('web_evidence') or [])
+                if web_search_enabled and (pre_collected_web or needs_web_search or insufficient_knowledge):
                     from src.knowledge.web_search import WebSearchError, search_web
                     usage_collector.check_cancelled()
                     search_query = (
@@ -505,29 +508,30 @@ class RunService:
                         or resolution.get('resolved_question')
                         or context.question
                     )
-                    node_call_count += 1
-                    yield make_event('node_started', node='web_search', cycle=1,
-                                     payload={'agent_name': '联网搜索', 'input': {'query': search_query}})
-                    search_started = self.clock()
-                    web_results = []
+                    web_results = pre_collected_web
                     search_error = None
-                    try:
-                        search_payload = search_web(search_query)
-                        web_results = search_payload['results']
-                        state['web_evidence'] = web_results
-                        yield make_event('node_completed', node='web_search', cycle=1,
-                                         duration_ms=max(0, round((self.clock() - search_started) * 1000)),
-                                         payload={'agent_name': '联网搜索', 'output': {
-                                             'web_evidence': web_results,
-                                             'provider': search_payload['provider'],
-                                             'query': search_payload['query'],
-                                         }})
-                    except WebSearchError as exc:
-                        search_error = str(exc)
-                        state['chat_context']['web_search_error'] = search_error
-                        yield make_event('node_completed', node='web_search', cycle=1,
-                                         duration_ms=max(0, round((self.clock() - search_started) * 1000)),
-                                         payload={'agent_name': '联网搜索', 'output': {'error': search_error, 'web_evidence': []}})
+                    if not web_results:
+                        node_call_count += 1
+                        yield make_event('node_started', node='web_search', cycle=1,
+                                         payload={'agent_name': '联网搜索', 'input': {'query': search_query}})
+                        search_started = self.clock()
+                        try:
+                            search_payload = search_web(search_query)
+                            web_results = search_payload['results']
+                            state['web_evidence'] = web_results
+                            yield make_event('node_completed', node='web_search', cycle=1,
+                                             duration_ms=max(0, round((self.clock() - search_started) * 1000)),
+                                             payload={'agent_name': '联网搜索', 'output': {
+                                                 'web_evidence': web_results,
+                                                 'provider': search_payload['provider'],
+                                                 'query': search_payload['query'],
+                                             }})
+                        except WebSearchError as exc:
+                            search_error = str(exc)
+                            state['chat_context']['web_search_error'] = search_error
+                            yield make_event('node_completed', node='web_search', cycle=1,
+                                             duration_ms=max(0, round((self.clock() - search_started) * 1000)),
+                                             payload={'agent_name': '联网搜索', 'output': {'error': search_error, 'web_evidence': []}})
                     if search_error:
                         web_text = f'联网搜索暂不可用：{search_error}'
                         parts.append({'kind': 'web', 'content': web_text})

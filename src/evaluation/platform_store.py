@@ -49,7 +49,7 @@ def published_snapshot(systems, system_id, version):
 class Target(BaseModel):
     model_config = ConfigDict(extra='forbid')
     kind: Literal['builtin', 'system']
-    method: Literal['single_rag', 'pipeline_fixed', 'pipeline_adaptive', 'multi_expert', 'lead', 'debate'] | None = None
+    method: Literal['single_rag', 'pipeline_fixed', 'pipeline_adaptive', 'multi_expert', 'lead', 'debate', 'react'] | None = None
     system_id: str | None = None
     version: str | None = Field(default=None, pattern=r'^v[1-9][0-9]*$')
 
@@ -87,6 +87,7 @@ class JobRequest(BaseModel):
     plan_retries: int = Field(default=2, ge=0, le=2, strict=True)
     lead_rounds: int = Field(default=2, ge=1, le=4, strict=True)
     debate_rounds: int = Field(default=2, ge=1, le=5, strict=True)
+    react_steps: int = Field(default=4, ge=1, le=8, strict=True)
     limits: ExperimentLimits = Field(default_factory=ExperimentLimits)
     primary_metric: Literal['em', 'f1', 'sp_em', 'sp_f1', 'joint_em', 'joint_f1'] = 'f1'
     bootstrap_samples: int = Field(default=2000, ge=100, le=10000, strict=True)
@@ -297,7 +298,7 @@ class EvaluationStore:
                                   model=fields.model or ModelConfig(), top_k=fields.top_k, expert_count=fields.expert_count,
                                   execution_mode=fields.execution_mode, retrieval_retries=fields.retrieval_retries,
                                   plan_retries=fields.plan_retries, lead_rounds=fields.lead_rounds,
-                                  debate_rounds=fields.debate_rounds, limits=fields.limits)
+                                  debate_rounds=fields.debate_rounds, react_steps=fields.react_steps, limits=fields.limits)
         if fields.primary_metric.startswith(('sp_', 'joint_')) and (fields.context_mode != 'question_context' or any(not r.get('supporting_facts') for r in records)):
             raise EvaluationFailure('支撑事实或联合指标作为主指标时，需使用逐题 context 且每题提供 supporting_facts。')
         definitions = {}

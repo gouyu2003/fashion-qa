@@ -14,7 +14,7 @@ from src.knowledge.embedding import RetrievalMode
 from src.llm import DEFAULT_GENERATION_MODEL, pin_generation_model_id
 
 ROOT = Path(__file__).resolve().parents[2]
-MethodId = Literal['single_rag', 'pipeline_fixed', 'pipeline_adaptive', 'multi_expert', 'lead', 'debate']
+MethodId = Literal['single_rag', 'pipeline_fixed', 'pipeline_adaptive', 'multi_expert', 'lead', 'debate', 'react']
 METHODS = list(MethodId.__args__)
 
 
@@ -104,6 +104,7 @@ class ExperimentConfig(Strict):
     plan_retries: int = Field(default=2, ge=0, le=2)
     lead_rounds: int = Field(default=2, ge=1, le=4)
     debate_rounds: int = Field(default=2, ge=1, le=5)
+    react_steps: int = Field(default=4, ge=1, le=8)
     limits: ExperimentLimits = Field(default_factory=ExperimentLimits)
     repeats: int = Field(default=1, ge=1, le=100)
     rotate_methods: bool = True

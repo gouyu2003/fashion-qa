@@ -66,6 +66,9 @@ def fake_graph_phases(monkeypatch, *, fail=False):
             raise ProtocolExecutionError('Controlled protocol failure')
         if stage.kind == 'plan':
             return {'sub_questions': [dict(id='sq_1', question=inputs['question'], keywords=['Cedar'], depends_on=[])]}
+        if stage.kind == 'react':
+            return dict(thought='Ready', action='react_finish', react_action='finish', summary='Northbridge',
+                        evidence_chunks=[], web_evidence=[])
         if stage.kind == 'lead':
             return dict(action='review', tasks=[], summary='Northbridge', reason='done') if inputs['reads'] else dict(
                 action='dispatch', tasks=[dict(task_id='t1', agent_id='experts_0', instruction='Locate Cedar Institute')], reason='chosen')
@@ -100,7 +103,7 @@ def test_six_graphs_labels_and_storage_isolation(monkeypatch):
     execute(store, job['job_id'], service_factory=RunService)
     result = store.job(job['job_id'])
     assert result['status'] == 'completed' and result['report']['complete']
-    assert result['progress']['completed'] == 6
+    assert result['progress']['completed'] == 7
     assert result['retryable_count'] == 0
     assert result['report']['retry_count'] == 0
     assert 'SECRET_GOLD_ONLY_FOR_SCORING' not in json.dumps(calls)
@@ -466,7 +469,7 @@ def test_http_creation_gate_export_and_errors(monkeypatch):
         assert response.status_code == 201
         bank = response.json()
         assert client.get('/api/v1/evaluations/question-banks').json()['items'][0]['count'] == 2
-        assert len(client.get('/api/v1/evaluations/options').json()['methods']) == 6
+        assert len(client.get('/api/v1/evaluations/options').json()['methods']) == 7
         response = client.post('/api/v1/evaluations/jobs', json=dict(name='Web job', bank_id=bank['bank_id'], bank_version=1,
             targets=[dict(kind='builtin', method='single_rag')]))
         assert response.status_code == 201, response.text
@@ -553,15 +556,15 @@ def test_formal_mixed_seven_object_preflight_matches_7000_tasks_without_executio
     with pytest.raises(EvaluationFailure, match='启动前校验'):
         store.create_job(fields, systems)
     preview = store.preflight(fields, systems)
-    assert preview['planned_tasks'] == 7000 and preview['model_calls'] == 0
-    assert len(preview['targets']) == 7 and store.jobs() == []
+    assert preview['planned_tasks'] == 8000 and preview['model_calls'] == 0
+    assert len(preview['targets']) == 8 and store.jobs() == []
     assert not (store.root / 'jobs').exists()
     assert next(t for t in preview['targets'] if t['method_id'] == 'lead')['limits']['max_llm_calls'] == 40
     changed = fields.model_copy(update=dict(bootstrap_samples=200, preflight_token=preview['token']))
     with pytest.raises(EvaluationFailure, match='重新执行'):
         store.create_job(changed, systems)
     job = store.create_job(fields.model_copy(update=dict(preflight_token=preview['token'])), systems)
-    assert job['progress']['planned'] == 7000 and job['sample_count'] == 1000
+    assert job['progress']['planned'] == 8000 and job['sample_count'] == 1000
     # Registering exposure after freezing is checked again before any credential lookup/worker launch.
     add_exposures(store, ExposureRequest(bank_id=bank['bank_id'], bank_version=1,
         sample_ids=[evaluation['samples'][0]['sample_id']], reason='Later human inspection'))
@@ -586,8 +589,8 @@ def test_mixed_formal_run_generates_paired_research_and_export_package(monkeypat
     store.queue(job['job_id']); execute(store, job['job_id'], service_factory=RunService)
     result = store.job(job['job_id'])
     research = result['report']['research']
-    assert research['complete'] and len(research['pairs']) == 21
-    assert len(research['reference_pairs']) == 6
+    assert research['complete'] and len(research['pairs']) == 28
+    assert len(research['reference_pairs']) == 7
     assert all(p['left'] == 'single_rag' for p in research['reference_pairs'])
     assert all(p['paired_samples'] == 2 for p in research['pairs'])
     assert all(p['metrics']['f1']['ci95_sample_bootstrap'] == [0, 0] for p in research['pairs'])

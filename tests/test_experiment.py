@@ -48,6 +48,10 @@ def fake_phases(monkeypatch, *, fail=False, interrupt_after=None):
         if fail: raise ProtocolExecutionError('controlled failure')
         if stage.kind == 'plan':
             return {'sub_questions': [dict(id='sq_1', question=inputs['question'], keywords=['Cedar'], depends_on=[])]}
+        if stage.kind == 'react':
+            return dict(thought='Ready', action='react_finish', react_action='finish', summary='Northbridge',
+                        sub_questions=[dict(id='sq_1', question=inputs['question'], keywords=['Cedar'], depends_on=[])],
+                        evidence_chunks=[], web_evidence=[])
         if stage.kind == 'lead':
             if inputs['reads']:
                 return dict(action='review', tasks=[], summary='Northbridge', reason='done')
@@ -84,7 +88,7 @@ def test_dataset_validation_and_proportional_order_independence(config):
     with pytest.raises(ValueError, match='coordinates'): prepare_data(config)
 
 
-@pytest.mark.parametrize('method', ['single_rag', 'pipeline_fixed', 'pipeline_adaptive', 'multi_expert', 'lead', 'debate'])
+@pytest.mark.parametrize('method', ['single_rag', 'pipeline_fixed', 'pipeline_adaptive', 'multi_expert', 'lead', 'debate', 'react'])
 def test_six_real_graphs_and_label_boundary(config, monkeypatch, tmp_path, method):
     calls = fake_phases(monkeypatch)
     prepare_data(config)
@@ -195,19 +199,19 @@ def test_end_to_end_resume_no_duplicates_reports(config, monkeypatch):
     config.model.name = 'offline-model'
     calls = fake_phases(monkeypatch)
     prepare_data(config)
-    assert preflight(config)['planned_tasks'] == 12
+    assert preflight(config)['planned_tasks'] == 14
     target = execute(config, service_factory=RunService)
     summary = read_json(target / 'summary.json')
     assert summary['complete']
     assert summary['provenance']['execution'] == 'offline_test'
     assert summary['provenance']['request_policy']['deepseek_thinking'] == 'not_sent'
-    assert len(summary['pairs']) == 15
+    assert len(summary['pairs']) == 21
     assert all(m['scores']['em'] == 1 for m in summary['methods'].values())
     count = len(calls)
     execute(directory=config.output, service_factory=RunService)
     assert len(calls) == count
     assert (target / 'review.csv').exists()
-    assert len(list((Path(config.output) / 'runs').glob('*.json'))) == 12
+    assert len(list((Path(config.output) / 'runs').glob('*.json'))) == 14
     assert (target / 'paired-differences.csv').is_file()
     with pytest.raises(ValueError, match='already exists'): execute(config, service_factory=RunService)
 
@@ -384,8 +388,9 @@ def test_cli_prepare_preflight_and_config_defaults(config, tmp_path):
     assert main(['preflight', '--config', str(path)]) == 0
     root = Path(__file__).resolve().parents[1]
     for name in ('baselines', 'smoke', 'evaluation'):
+        raw_cfg = read_json(root / 'experiments' / f'{name}.local.json')
         value = load_config(root / 'experiments' / f'{name}.local.json')
-        assert len(value.methods) == 6
+        assert len(value.methods) == (len(raw_cfg['methods']) if 'methods' in raw_cfg else 7)
         assert value.limits.max_llm_calls == 40
     partial = config.model_dump()
     partial['limits'] = {'timeout_seconds': 300}

@@ -6,17 +6,17 @@ from pydantic import Field, StrictInt, model_validator
 from src.runtime.specs import StrictSpec
 from src.runtime.protocols import Slot, Limits, Stage, CAPABILITIES, ProtocolSpec, protocol_templates_v1
 
-KINDS = [*CAPABILITIES, 'answer']
-CONDITIONS = ['always', 'verified', 'unverified', 'lead_dispatch', 'lead_review', 'fallback', 'insufficient_retry', 'conflict_retry']
+KINDS = [*CAPABILITIES, 'answer', 'react']
+CONDITIONS = ['always', 'verified', 'unverified', 'lead_dispatch', 'lead_review', 'fallback', 'insufficient_retry', 'conflict_retry', 'react_continue', 'react_finish']
 
 
 class TransitionV2(StrictSpec):
-    condition: Literal['always', 'verified', 'unverified', 'lead_dispatch', 'lead_review', 'fallback', 'insufficient_retry', 'conflict_retry'] = 'always'
+    condition: Literal['always', 'verified', 'unverified', 'lead_dispatch', 'lead_review', 'fallback', 'insufficient_retry', 'conflict_retry', 'react_continue', 'react_finish'] = 'always'
     target: str = Field(pattern=r'^(END|[A-Za-z][A-Za-z0-9_-]{0,63})$')
 
 
 class StageV2(Stage):
-    kind: Literal['plan', 'retrieve', 'propose', 'critique', 'revise', 'lead', 'dispatch', 'review', 'answer']
+    kind: Literal['plan', 'retrieve', 'propose', 'critique', 'revise', 'lead', 'dispatch', 'review', 'answer', 'react']
     routes: list[TransitionV2] = Field(min_length=1, max_length=4)
     max_visits: StrictInt = Field(default=1, ge=1, le=12)
 
@@ -28,7 +28,7 @@ class RetryLimits(StrictSpec):
 
 class ProtocolSpecV2(StrictSpec):
     language_version: Literal['2'] = '2'
-    family: Literal['pipeline', 'single_expert', 'multi_expert', 'lead', 'debate']
+    family: Literal['pipeline', 'single_expert', 'multi_expert', 'lead', 'debate', 'react']
     slots: dict[str, Slot] = Field(min_length=1, max_length=5)
     entry_stage: str
     stages: list[StageV2] = Field(min_length=1, max_length=12)
@@ -38,7 +38,7 @@ class ProtocolSpecV2(StrictSpec):
     @model_validator(mode='after')
     def graph_contract(self):
         stages = {s.stage_id: s for s in self.stages}
-        capabilities = {**CAPABILITIES, 'answer': 'expert'}
+        capabilities = {**CAPABILITIES, 'answer': 'expert', 'react': 'expert'}
         if len(stages) != len(self.stages) or 'END' in stages or self.entry_stage not in stages:
             raise ValueError('阶段 ID 必须唯一，入口必须存在，END 为保留标识。')
         if any(not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', key) for key in self.slots):
@@ -50,7 +50,7 @@ class ProtocolSpecV2(StrictSpec):
                 raise ValueError(f'{s.stage_id}：阶段与角色能力不匹配。')
             if not set(s.reads) <= stages.keys() or len(set(s.reads)) != len(s.reads):
                 raise ValueError('读取阶段不存在或重复。')
-            if s.kind in ('plan', 'retrieve', 'lead', 'review', 'answer') and s.mode != 'sequential':
+            if s.kind in ('plan', 'retrieve', 'lead', 'review', 'answer', 'react') and s.mode != 'sequential':
                 raise ValueError('单实例阶段必须顺序执行。')
             if s.kind == 'propose' and any(stages[k].kind not in ('plan', 'retrieve') for k in s.reads):
                 raise ValueError('初始观点不得读取其他专家观点。')
@@ -65,6 +65,7 @@ class ProtocolSpecV2(StrictSpec):
                 raise ValueError('条件路由需要唯一 fallback，不能混用 always。')
             allowed = {'always', 'fallback'}
             if s.kind == 'lead': allowed |= {'lead_dispatch', 'lead_review'}
+            if s.kind == 'react': allowed |= {'react_continue', 'react_finish'}
             if s.kind == 'review':
                 allowed |= {'verified', 'unverified'}
                 if self.family == 'pipeline': allowed |= {'insufficient_retry', 'conflict_retry'}
@@ -93,8 +94,15 @@ class ProtocolSpecV2(StrictSpec):
                 if len({s.slot for s in self.stages}) != len(self.stages): raise ValueError('多专家阶段需使用各自角色槽位。')
             if self.family == 'pipeline' and (not {'plan', 'retrieve', 'review'} <= set(kinds) or not set(kinds) <= {'plan', 'retrieve', 'review'}):
                 raise ValueError('流水线需要规划、检索、审核阶段。')
+            if self.family == 'react':
+                if kinds.count('react') != 1 or kinds.count('review') != 1 or set(kinds) != {'react', 'review'}:
+                    raise ValueError('ReAct 需要一个推理检索阶段和一个审核阶段。')
+                react_stage = next(s for s in self.stages if s.kind == 'react')
+                if self.slots[react_stage.slot].maximum != 1:
+                    raise ValueError('ReAct 推理槽位最多绑定一个实例。')
             prerequisites = {'pipeline': {'retrieve': {'plan'}, 'review': {'retrieve'}},
                              'multi_expert': {'review': {'propose'}, **({'propose': {'plan'}} if 'plan' in kinds else {})},
+                             'react': {'review': {'react'}},
                              'single_expert': {}}[self.family]
             seen_states, reachable = set(), set()
             def walk(key, prior):
@@ -134,12 +142,19 @@ def templates_v2():
         entry_stage='plan', stages=[dict(stage_id='plan', kind='plan', slot='planner', routes=[dict(target='opinions')]),
             dict(stage_id='opinions', kind='propose', slot='experts', reads=['plan'], routes=[dict(target='review')]),
             dict(stage_id='review', kind='review', slot='reviewer', reads=['plan', 'opinions'], routes=[dict(target='END')])]))
-    results = [fixed, feedback, solo, team, old['lead'], old['debate']]
+    react_tpl = dict(template_id='react', name='ReAct 推理检索', spec=dict(language_version='2', family='react',
+        slots={'agent': dict(role='expert', minimum=1, maximum=1), 'reviewer': dict(role='answer_validator', minimum=1, maximum=1)},
+        entry_stage='reason_act', stages=[
+            dict(stage_id='reason_act', kind='react', slot='agent', reads=['reason_act'], max_visits=5, on_limit='review',
+                 routes=[dict(condition='react_continue', target='reason_act'), dict(condition='react_finish', target='review'), dict(condition='fallback', target='review')]),
+            dict(stage_id='review', kind='review', slot='reviewer', reads=['reason_act'], max_visits=1, routes=[dict(target='END')])]))
+    results = [fixed, feedback, solo, team, old['lead'], old['debate'], react_tpl]
     for t in results:
         t['spec'] = ProtocolSpecV2.model_validate(t['spec']).model_dump()
         t['description'] = {'pipeline': '规划、检索、审核，一次审核后结束。', 'pipeline_feedback': '证据不足补检索，证据冲突重规划。',
             'single_expert': '一个专家独立检索、作答并校验引用。', 'multi_expert': '独立专家串行或并行作答，汇合后统一审核。',
-            'lead': '主导者选择专家并分派具体任务，汇总后审核。', 'debate': '独立提案、质疑、修订与裁决。'}[t['template_id']]
+            'lead': '主导者选择专家并分派具体任务，汇总后审核。', 'debate': '独立提案、质疑、修订与裁决。',
+            'react': '围绕本地与按需联网工具多轮拆解检索、改写重搜，最终统一审核。'}[t['template_id']]
     return results
 
 
@@ -150,9 +165,10 @@ def language_capabilities():
             min_stages=minimum, max_stages=12, max_visits=maximum, max_routes=4, max_slot_size=3,
             max_retry_count=5, limit_target_kinds=['review'],
             family_kinds=({'pipeline': ['plan', 'retrieve', 'review'], 'single_expert': ['answer'],
-                'multi_expert': ['plan', 'propose', 'review'], 'lead': v1_kinds, 'debate': v1_kinds} if 'answer' in kinds else {}),
-            family_min_stages={'pipeline': 3, 'single_expert': 1, 'multi_expert': 2, 'lead': 3, 'debate': 4},
+                'multi_expert': ['plan', 'propose', 'review'], 'lead': v1_kinds, 'debate': v1_kinds, 'react': ['react', 'review']} if 'answer' in kinds else {}),
+            family_min_stages={'pipeline': 3, 'single_expert': 1, 'multi_expert': 2, 'lead': 3, 'debate': 4, 'react': 2},
             parallel_kinds=['propose', 'dispatch', 'critique', 'revise'], final_kinds=['review'] + (['answer'] if 'answer' in kinds else []),
             conditions_by_kind={kind: ['always', 'fallback'] + (['lead_dispatch', 'lead_review'] if kind == 'lead' else
+                ['react_continue', 'react_finish'] if kind == 'react' else
                 ['verified', 'unverified'] + (['insufficient_retry', 'conflict_retry'] if 'insufficient_retry' in conditions else []) if kind == 'review' else []) for kind in kinds})
     return {'1': entry(v1_kinds, v1_conditions, 2, 5), '2': entry(KINDS, CONDITIONS, 1, 12)}
