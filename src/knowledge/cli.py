@@ -36,7 +36,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     load_dotenv()
-    parser = argparse.ArgumentParser(description="导入 TXT、MD、CSV、XLSX、DOCX、PDF 和图片知识源")
+    parser = argparse.ArgumentParser(description="导入 TXT、MD、JSON、CSV、XLSX、DOCX、PDF 和图片知识源")
     parser.add_argument("--system-config", default=None)
     parser.add_argument("--knowledge-dir", default=None)
     commands = parser.add_subparsers(dest="command", required=True)

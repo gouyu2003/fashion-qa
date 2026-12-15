@@ -2,6 +2,7 @@ import { ArrowRight, ArrowUpRight, CircleCheck, Clock, Hand } from 'lucide-react
 import type { CSSProperties, ReactNode } from 'react'
 import { CARE_LABELS } from './evidenceFacts'
 import type { CareStatus, FabricCardData } from './evidenceFacts'
+import KnowledgeImagePreview from './KnowledgeImagePreview'
 import './fabricCard.css'
 
 const SWATCHES: Record<string, string> = {
@@ -88,6 +89,16 @@ export function FabricCard({ card, compact, selected, onOriginal }: {
         </div>
         {card.color ? <span className="fabric-swatch-label">{card.color}</span> : null}
       </div>
+      {card.assetFilename && card.mediaType?.startsWith('image/') ? (
+        <div className="fabric-media">
+          <KnowledgeImagePreview
+            asset={{ asset_filename: card.assetFilename, media_type: card.mediaType }}
+            sourceId={card.sourceId}
+            version={card.sourceVersion}
+            compact={compact}
+          />
+        </div>
+      ) : null}
 
       <div className="fabric-details">
         <strong className="fabric-name">{card.name}</strong>
@@ -102,6 +113,17 @@ export function FabricCard({ card, compact, selected, onOriginal }: {
             {card.handfeel ? `手感 ${card.handfeel}` : ''}
             {card.handfeel && card.sheerness ? ' · ' : ''}
             {card.sheerness ? `透感 ${card.sheerness}` : ''}
+          </p>
+        ) : null}
+        {card.category || card.process || card.thickness || card.density || card.price ? (
+          <p className="fabric-extra">
+            {[
+              card.category,
+              card.process,
+              card.thickness,
+              card.density ? `密度 ${card.density}` : undefined,
+              card.price,
+            ].filter(Boolean).join(' · ')}
           </p>
         ) : null}
         <div className={`fabric-care is-${card.careStatus}`}>
@@ -163,10 +185,13 @@ function careLabel(card: FabricCardData) {
   return card.careStatus === 'pending' ? '待核实' : CARE_LABELS[card.careStatus]
 }
 
-const MATRIX_ROWS: { label: string; value: (card: FabricCardData) => ReactNode }[] = [
+const MATRIX_ROWS: { label: string; value: (card: FabricCardData) => ReactNode; optional?: (card: FabricCardData) => boolean }[] = [
   { label: '成分', value: card => card.composition },
   { label: '克重', value: card => card.weight },
   { label: '门幅', value: card => card.width },
+  { label: '分类与工艺', value: card => [card.category, card.process, card.thickness].filter(Boolean).join(' · ') || undefined, optional: card => Boolean(card.category || card.process || card.thickness) },
+  { label: '密度与织法', value: card => card.density, optional: card => Boolean(card.density) },
+  { label: '参考单价', value: card => card.price, optional: card => Boolean(card.price) },
   { label: '手感与透感', value: card => [card.handfeel, card.sheerness].filter(Boolean).join(' · ') || undefined },
   { label: '洗护条件', value: card => <>
     <span className={`fabric-care-label is-${card.careStatus}`}>{careLabel(card)}</span>
@@ -181,6 +206,7 @@ export function FabricMatrix({ cards, selected, onSelect, onOriginal }: {
   onSelect: (key: string) => void
   onOriginal: (index: number) => void
 }) {
+  const rows = MATRIX_ROWS.filter(row => !row.optional || cards.some(row.optional))
   return <div className="fabric-matrix-scroll" role="region" aria-label="面料对比表，可横向滚动" tabIndex={0}>
     <table className="fabric-matrix" aria-label="面料对比表">
       <thead><tr>
@@ -196,7 +222,7 @@ export function FabricMatrix({ cards, selected, onSelect, onOriginal }: {
         </th>)}
       </tr></thead>
       <tbody>
-        {MATRIX_ROWS.map(row => <tr key={row.label}>
+        {rows.map(row => <tr key={row.label}>
           <th scope="row">{row.label}</th>
           {cards.map(card => <td key={card.key} className={card.key === selected ? 'is-selected' : undefined}>
             {row.value(card) ?? '未记录'}

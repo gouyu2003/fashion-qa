@@ -125,3 +125,44 @@ def test_synthesize_semantic_profile_and_api_endpoint(tmp_path, monkeypatch):
             assert body['profile']['capability_summary'].startswith('覆盖 2027')
     finally:
         app.state.run_service_factory = original_factory
+
+
+def test_deterministic_profile_handles_multirow_json_and_skips_linked_image_topics(tmp_path, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+
+    img_stream = BytesIO()
+    Image.new('RGB', (120, 120), '#767952').save(img_stream, 'JPEG')
+    raw_json = json.dumps([
+        {
+            '卡号': 'M1PC01',
+            '面料名称': '印花植绒',
+            '成分': '100%锦纶',
+            '面料分类': '面料-梭织类-染色类',
+            '工艺': '染色',
+            '详情链接': 'https://example.com/1',
+            '发布时间': '2026-04-16',
+        },
+        {
+            '卡号': 'M1PC02',
+            '面料名称': '亚麻棉色织条',
+            '成分': '45%棉 55%亚麻',
+            '面料分类': '面料-梭织类-色织类',
+            '工艺': '色织',
+            '详情链接': 'https://example.com/2',
+            '发布时间': '2026-04-16',
+        },
+    ], ensure_ascii=False).encode('utf-8')
+    corpus, _ = prepare_corpus([
+        ('fabtank.json', raw_json),
+        ('M1PC01_印花植绒.jpg', img_stream.getvalue()),
+    ])
+    profile = build_deterministic_profile(corpus, name='公开面料库')
+    assert profile['document_count'] == 2
+    assert len(profile['topics']) == 1
+    assert profile['topics'][0]['filename'] == 'fabtank.json'
+    assert '共 2 条记录' in profile['topics'][0]['excerpt']
+    assert '详情链接' not in profile['dimensions']
+    assert '发布时间' not in profile['dimensions']
+    assert '面料分类' in profile['dimensions']
+    assert '100%锦纶' in profile['vocabulary_hints']

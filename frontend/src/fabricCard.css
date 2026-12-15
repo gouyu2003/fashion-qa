@@ -41,6 +41,12 @@
 .fabric-swatch.is-placeholder {
   background-image: repeating-linear-gradient(135deg, var(--line-strong) 0 1px, transparent 1px 6px);
 }
+.fabric-media {
+  padding: 8px 12px 0;
+}
+.fabric-media .evidence-image {
+  margin-top: 0;
+}
 .fabric-swatch-badges { display: flex; align-self: flex-end; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .fabric-code, .fabric-simulated, .fabric-swatch-label {
   padding: 2px 7px;

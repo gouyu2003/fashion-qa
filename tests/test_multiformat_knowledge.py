@@ -164,3 +164,102 @@ def test_vision_uses_opt_in_compatible_request_without_network(monkeypatch):
     monkeypatch.setattr('src.knowledge.vision.httpx.post', post)
     doc = parse_document('吊卡.png', image_bytes(), vision=VisionReader())
     assert doc['chunks'][0]['text'] == '- **克重** 195 g/㎡'
+
+
+def test_json_records_parse_and_filter_placeholders(tmp_path):
+    import json
+    raw = json.dumps([
+        {
+            '卡号': 'M1PC2411444ZR-2',
+            '面料名称': '印花植绒',
+            '成分': '100%锦纶',
+            '克重': '85GSM',
+            '门幅': '145CM',
+            '面料分类': '面料-梭织类-染色类-全化纤型',
+            '工艺': '染色',
+            '密度与织法': '-',
+            '参考单价': '18.0 元/米',
+            '规格': '',
+            'note': None,
+        },
+        {
+            '卡号': 'MTXD1903597',
+            '面料名称': '-',
+            '成分': 'N/A',
+        },
+    ], ensure_ascii=False).encode('utf-8')
+    doc = parse_document('fabtank.json', raw)
+    assert len(doc['chunks']) == 2
+    first, second = doc['chunks']
+    assert first['heading_path'] == ['JSON', '第 1 条']
+    assert first['location_kind'] == 'row' and first['record_id'] == 'json:1'
+    assert '- **卡号** M1PC2411444ZR-2' in first['text']
+    assert '- **参考单价** 18.0 元/米' in first['text']
+    assert '密度与织法' not in first['text'] and '规格' not in first['text']
+    assert second['text'] == '- **卡号** MTXD1903597'
+
+    wrapped = json.dumps({'records': [{'货号': 'AB1', '面料名称': '亚麻'}]}, ensure_ascii=False).encode('utf-8')
+    assert '- **卡号** AB1' in parse_document('wrapped.json', wrapped)['chunks'][0]['text']
+
+    with pytest.raises(ImportFailure, match='JSON 语法无效'):
+        parse_document('bad.json', b'{bad')
+    with pytest.raises(ImportFailure, match='没有可检索的记录'):
+        parse_document('empty.json', b'[]')
+
+    store = KnowledgeStore(tmp_path)
+    detail = store.import_files('local', 'JSON面料库', [('fabtank.json', raw)])
+    retrieved = retriever_from_corpus_snapshot(store.resolve('local', detail['source_id']))
+    assert retrieved.search('印花植绒 锦纶', top_k=1)[0]['record_id'] == 'json:1'
+
+
+def test_table_skips_dash_placeholders():
+    book = Workbook()
+    sheet = book.active
+    sheet.append(['卡号', '面料名称', '成分', '密度与织法'])
+    sheet.append(['M1C01', '棉弹贡缎', '97%棉 3%氨纶', '-'])
+    chunk = parse_document('clean.xlsx', save_to_bytes(book))['chunks'][0]
+    assert '密度与织法' not in chunk['text']
+    assert '- **卡号** M1C01' in chunk['text']
+
+
+def test_batch_links_records_to_swatch_images_without_vision(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setenv('MAQA_VISION_DISABLED', '1')
+    records = json.dumps([
+        {'卡号': 'M1PC2411444ZR-2', '面料名称': '印花植绒', '成分': '100%锦纶'},
+        {'卡号': 'AB1', '面料名称': '亚麻布', '成分': '100%亚麻'},
+        {'卡号': 'M2X', '面料名称': '提花', '图片': 'custom-swatch.png'},
+    ], ensure_ascii=False).encode('utf-8')
+    jpg_a = image_bytes('JPEG')
+    jpg_b = image_bytes('JPEG')
+    png_c = image_bytes('PNG')
+
+    store = KnowledgeStore(tmp_path)
+    detail = store.import_files('local', '图文面料库', [
+        ('fabtank.json', records),
+        ('M1PC2411444ZR-2_印花植绒.jpg', jpg_a),
+        ('AB12_干扰图.jpg', jpg_b),
+        ('custom-swatch.png', png_c),
+    ])
+    # AB12_干扰图.jpg does not match AB1 and fails because vision is disabled.
+    assert detail['status'] == 'failed'
+    assert detail['versions'][0]['error']['code'] == 'vision_disabled'
+
+    ready = store.import_files('local', '图文面料库', [
+        ('fabtank.json', records),
+        ('M1PC2411444ZR-2_印花植绒.jpg', jpg_a),
+        ('custom-swatch.png', png_c),
+    ])
+    assert ready['status'] == 'ready'
+    source_id = ready['source_id']
+    chunks = store.chunks('local', source_id, 1, 10, 0)['items']
+    by_record = {c['record_id']: c for c in chunks}
+    assert by_record['json:1']['asset_filename'] == 'M1PC2411444ZR-2_印花植绒.jpg'
+    assert by_record['json:1']['media_type'] == 'image/jpeg'
+    assert 'asset_filename' not in by_record['json:2']
+    assert by_record['json:3']['asset_filename'] == 'custom-swatch.png'
+    assert by_record['json:3']['media_type'] == 'image/png'
+    asset_path, mime = store.image_asset('local', source_id, 1, 'M1PC2411444ZR-2_印花植绒.jpg')
+    assert mime == 'image/jpeg' and asset_path.read_bytes() == jpg_a
+    thumb_path, thumb_mime = store.image_asset('local', source_id, 1, 'M1PC2411444ZR-2_印花植绒.jpg', thumbnail=True)
+    assert thumb_mime == 'image/png' and thumb_path.is_file()

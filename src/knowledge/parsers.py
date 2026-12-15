@@ -6,6 +6,7 @@ import csv
 from dataclasses import dataclass, field
 from io import BytesIO, StringIO
 from itertools import chain, islice
+import json
 import re
 from threading import Lock
 import unicodedata
@@ -30,8 +31,27 @@ FIELD_NAMES = {
     '手感': ('手感',),
     '透感': ('透感',),
     '洗护条件': ('洗护条件', '洗护', '护理方式', '洗涤方式', '洗标', 'care'),
+    '英文成分': ('英文成分', 'englishcomposition', 'encomposition'),
+    '面料分类': ('面料分类', '分类', 'category', 'fabriccategory'),
+    '工艺': ('工艺', 'process', 'craft'),
+    '厚薄': ('厚薄', 'thickness'),
+    '供应类型': ('供应类型', 'supplytype'),
+    '规格': ('规格', 'spec', 'specification'),
+    '密度与织法': ('密度与织法', '密度', '织法', 'density', 'densityweave'),
+    '参考单价': ('参考单价', '参考价格', '单价', 'price', 'unitprice'),
+    '产地': ('产地', 'origin'),
+    '发货地': ('发货地', 'shipfrom'),
+    '供应商': ('供应商', 'supplier', 'vendor'),
+    '发布时间': ('发布时间', 'publishedat'),
+    '详情链接': ('详情链接', '链接', 'detailurl', 'url', 'link'),
+    '图片': ('图片', '图片文件名', '图档', 'image', 'imagefile', 'imagefilename', 'photo'),
 }
 FIELD_ALIASES = {alias: name for name, aliases in FIELD_NAMES.items() for alias in aliases}
+PLACEHOLDER_VALUES = frozenset({'', '-', '--', '---', '—', '–', 'n/a', 'na', 'null', 'none'})
+
+
+def _is_placeholder(value: str) -> bool:
+    return unicodedata.normalize('NFKC', value).strip().casefold() in PLACEHOLDER_VALUES
 
 
 @dataclass
@@ -77,7 +97,7 @@ def _table_records(rows: Iterable[tuple[int, tuple]]) -> Iterator[tuple[int, str
         fields = []
         used = set()
         for column, value in enumerate(cells):
-            if not value:
+            if not value or _is_placeholder(value):
                 continue
             label, unit = _header(headers[column]) if column < len(headers) else ('', '')
             label = label or f'列 {column + 1}'
@@ -121,6 +141,76 @@ def _csv_blocks(raw: bytes) -> Iterator[Block]:
             yield start, cells
 
     yield from _sheet_blocks(rows(), 'CSV')
+
+
+def _json_value(value) -> str:
+    if value is None:
+        return ''
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, str):
+        return ' / '.join(value.splitlines()).strip()
+    if isinstance(value, list):
+        parts = [item for item in (_json_value(v) for v in value) if item and not _is_placeholder(item)]
+        return ', '.join(parts)
+    if isinstance(value, dict):
+        parts = []
+        for k, v in value.items():
+            formatted = _json_value(v)
+            if formatted and not _is_placeholder(formatted):
+                parts.append(f'{str(k).strip()}: {formatted}')
+        return '; '.join(parts)
+    return str(value).strip()
+
+
+def _json_blocks(raw: bytes) -> Iterator[Block]:
+    text = raw.decode('utf-8-sig')
+    if '\x00' in text:
+        raise ImportFailure('invalid_json', 'JSON 包含非文本内容。')
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ImportFailure('invalid_json', f'JSON 语法无效（第 {exc.lineno} 行）。') from exc
+    if isinstance(payload, dict):
+        wrapped = next(
+            (payload[key] for key in ('records', 'items', 'data', 'fabrics', 'rows', 'list')
+             if isinstance(payload.get(key), list) and payload[key]
+             and all(isinstance(entry, dict) for entry in payload[key])),
+            None,
+        )
+        items = wrapped if wrapped is not None else ([payload] if payload else [])
+    elif isinstance(payload, list):
+        items = payload
+    else:
+        items = []
+    if not items:
+        raise ImportFailure('no_content', 'JSON 中没有可检索的记录。')
+    for index, item in enumerate(items, 1):
+        if isinstance(item, dict):
+            fields = []
+            used = set()
+            for raw_key, raw_value in item.items():
+                value = _json_value(raw_value)
+                if not value or _is_placeholder(value):
+                    continue
+                label, unit = _header(str(raw_key))
+                label = label or str(raw_key).strip() or f'字段 {len(fields) + 1}'
+                if label in used:
+                    label = f'{label}（{raw_key}）'
+                used.add(label)
+                fields.append(f'- **{label.replace("*", "")}** {_with_unit(value, unit)}')
+            if fields:
+                yield Block('\n'.join(fields), ['JSON', f'第 {index} 条'], {
+                    'location_kind': 'row', 'row_number': index, 'record_id': f'json:{index}',
+                })
+        else:
+            value = _json_value(item)
+            if value and not _is_placeholder(value):
+                yield Block(value, ['JSON', f'第 {index} 条'], {
+                    'location_kind': 'row', 'row_number': index, 'record_id': f'json:{index}',
+                })
 
 
 def _office_container(raw: bytes) -> BytesIO:
@@ -297,7 +387,7 @@ def parse_structured_document(filename: str, raw: bytes, suffix: str, *, vision=
         elif suffix == '.pdf':
             blocks = _pdf_blocks(raw, vision, warnings)
         else:
-            parser = {'.csv': _csv_blocks, '.xlsx': _xlsx_blocks, '.docx': _docx_blocks}[suffix]
+            parser = {'.csv': _csv_blocks, '.xlsx': _xlsx_blocks, '.docx': _docx_blocks, '.json': _json_blocks}[suffix]
             blocks = parser(raw)
         for block in blocks:
             for part in _pieces(block.text):
@@ -317,7 +407,8 @@ def parse_structured_document(filename: str, raw: bytes, suffix: str, *, vision=
     except ImportFailure as exc:
         raise ImportFailure(exc.code, f'{filename}：{exc}') from exc
     except UnicodeDecodeError as exc:
-        raise ImportFailure('invalid_encoding', f'{filename}：CSV 请使用 UTF-8 或 GB18030 编码。') from exc
+        msg = 'JSON 请使用 UTF-8 编码。' if suffix == '.json' else 'CSV 请使用 UTF-8 或 GB18030 编码。'
+        raise ImportFailure('invalid_encoding', f'{filename}：{msg}') from exc
     except (BadZipFile, PdfReadError, csv.Error, ValueError, OSError, KeyError, RuntimeError, SyntaxError) as exc:
         raise ImportFailure('invalid_document', f'{filename}：文件损坏或格式无法解析。') from exc
     if not chunks:

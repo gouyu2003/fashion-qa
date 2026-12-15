@@ -87,4 +87,46 @@ describe('document facts', () => {
     expect(documentKind('notes.md', fab001)).toBe('fabric')
     expect(documentKind('notes.md', 'ordinary notes')).toBe('other')
   })
+
+  it('extracts enterprise fabric metadata, skips dash placeholders, and propagates swatch image', () => {
+    const enterpriseEvidence: SupportingEvidence = {
+      sq_id: 'sq_1',
+      text: [
+        '- **卡号** M1PC2411444ZR-2',
+        '- **面料名称** 印花植绒',
+        '- **成分** 100%锦纶',
+        '- **克重** 85GSM',
+        '- **门幅** 145CM',
+        '- **面料分类** 面料-梭织类-染色类-全化纤型',
+        '- **工艺** 染色',
+        '- **厚薄** 薄料',
+        '- **密度与织法** -',
+        '- **参考单价** 18.0 元/米',
+      ].join('\n'),
+      source_title: 'fabtank.json',
+      source_id: 'user_fab',
+      source_version: 1,
+      filename: 'fabtank.json',
+      chunk_id: 'c_json_1',
+      location_kind: 'row',
+      record_id: 'json:1',
+      media_type: 'image/jpeg',
+      asset_filename: 'M1PC2411444ZR-2_印花植绒.jpg',
+    }
+    const [card] = collectFabricCards([enterpriseEvidence])
+    expect(card).toMatchObject({
+      code: 'M1PC2411444ZR-2',
+      name: '印花植绒',
+      composition: '100%锦纶',
+      weight: '85GSM',
+      width: '145CM',
+      category: '面料-梭织类-染色类-全化纤型',
+      process: '染色',
+      thickness: '薄料',
+      price: '18.0 元/米',
+      mediaType: 'image/jpeg',
+      assetFilename: 'M1PC2411444ZR-2_印花植绒.jpg',
+    })
+    expect(card.density).toBeUndefined()
+  })
 })

@@ -30,11 +30,12 @@ _COLON_FIELD_RE = re.compile(
 _URL_RE = re.compile(r'https?://\S+')
 _MD_LINK_RE = re.compile(r'\[([^\]]+)\]\([^\)]+\)')
 _IGNORED_FIELDS = frozenset({
-    '数据性质', '原文链接', '发布方', '发布日期', '原文定位',
+    '数据性质', '原文链接', '发布方', '发布日期', '原文定位', '详情链接', '发布时间',
     'note', 'url', 'link', 'source',
 })
 _HIGH_SIGNAL_FIELDS = (
-    '面料名称', '名称', '卡号', '货号', '成分', '颜色', '关键色', '克重',
+    '面料名称', '名称', '卡号', '货号', '成分', '颜色', '关键色', '克重', '门幅',
+    '面料分类', '工艺', '厚薄', '密度与织法', '供应类型',
     '手感与透感', '手感', '透感', '风格摘要', '配色摘要', '适用季节', '洗护条件', '洗护',
 )
 
@@ -99,6 +100,7 @@ def build_deterministic_profile(
     documents = corpus.get('documents') or []
     chunks_by_doc = _normalize_doc_chunks(corpus)
     dimension_counts: Counter[str] = Counter()
+    high_signal_counts: Counter[str] = Counter()
     vocab_hints: list[str] = []
     vocab_seen: set[str] = set()
     topics: list[dict[str, Any]] = []
@@ -113,20 +115,25 @@ def build_deterministic_profile(
 
     for doc in documents:
         filename = doc.get('filename') or ''
+        doc_chunks = chunks_by_doc.get(filename, [])
+        if not doc_chunks:
+            continue
         title = document_topic_title(filename)
         if title:
             add_vocab(title)
-        doc_chunks = chunks_by_doc.get(filename, [])
         headings: list[str] = []
         fields: dict[str, str] = {}
         body_snippets: list[str] = []
+        row_chunks = 0
 
         for chunk in doc_chunks:
+            if chunk.get('location_kind') == 'row':
+                row_chunks += 1
             for heading in chunk.get('heading_path') or []:
                 cleaned_h = _clean_text(str(heading), 48)
                 if cleaned_h and cleaned_h not in headings and len(headings) < 4:
                     headings.append(cleaned_h)
-                    if not re.fullmatch(r'第\s*\d+\s*行|表格\s*\d+|第\s*\d+\s*页', cleaned_h):
+                    if not re.fullmatch(r'第\s*\d+\s*[行条]|表格\s*\d+|第\s*\d+\s*页|JSON|CSV', cleaned_h):
                         add_vocab(cleaned_h)
             text = chunk.get('text') or ''
             for key, value in _extract_fields_from_text(text):
@@ -134,7 +141,9 @@ def build_deterministic_profile(
                 if key not in fields and len(fields) < MAX_DOC_FIELDS:
                     fields[key] = value
                 if key in _HIGH_SIGNAL_FIELDS and len(value) <= 32:
-                    add_vocab(value)
+                    cleaned_val = _clean_text(value, 40)
+                    if cleaned_val and len(cleaned_val) >= 2:
+                        high_signal_counts[cleaned_val] += 1
             if not body_snippets and text.strip():
                 snippet = _clean_text(text, MAX_EXCERPT_CHARS)
                 if snippet:
@@ -145,6 +154,8 @@ def build_deterministic_profile(
             excerpt = _clean_text('；'.join(excerpt_parts), MAX_EXCERPT_CHARS)
         else:
             excerpt = body_snippets[0] if body_snippets else ''
+        if row_chunks > 1 and excerpt:
+            excerpt = _clean_text(f'共 {row_chunks} 条记录；示例：{excerpt}', MAX_EXCERPT_CHARS)
 
         if len(topics) < max_docs:
             topics.append({
@@ -154,6 +165,11 @@ def build_deterministic_profile(
                 'fields': fields,
                 'excerpt': excerpt,
             })
+
+    for term, _ in high_signal_counts.most_common():
+        if len(vocab_hints) >= MAX_VOCAB_HINTS:
+            break
+        add_vocab(term)
 
     dimensions = [key for key, _ in dimension_counts.most_common(MAX_DIMENSIONS)]
     return {

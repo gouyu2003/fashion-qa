@@ -18,7 +18,7 @@ const STATUS = { importing: '处理中', ready: '可用', failed: '导入失败'
 const STATUS_COLOR = { importing: 'processing', ready: 'success', failed: 'error' } as const
 const KIND_LABEL: Record<DocumentKind, string> = { trend: '趋势资料', fabric: '面料卡', other: '其他资料' }
 const KIND_COLOR: Record<DocumentKind, string> = { trend: 'blue', fabric: 'green', other: 'default' }
-const ACCEPTED_FILES = '.txt,.md,.csv,.xlsx,.docx,.pdf,.png,.jpg,.jpeg,.webp'
+const ACCEPTED_FILES = '.txt,.md,.json,.csv,.xlsx,.docx,.pdf,.png,.jpg,.jpeg,.webp'
 
 function formatSize(bytes?: number) {
   if (!bytes) return undefined
@@ -428,7 +428,7 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
 
       {!readOnly && <><Drawer title="导入资料" open={importOpen} size="min(460px, 100vw)" onClose={() => setImportOpen(false)} destroyOnHidden>
         <div className="knowledge-import-form">
-          <p>支持 TXT、MD、CSV、XLSX、DOCX、PDF 和 PNG、JPG、JPEG、WEBP 图片。启用视觉解析时，图片和扫描页会发送至百炼识别。</p>
+          <p>支持 TXT、MD、JSON、CSV、XLSX、DOCX、PDF 和 PNG、JPG、JPEG、WEBP 图片。启用视觉解析时，图片和扫描页会发送至百炼识别。</p>
           <label>导入目标
             <Select aria-label="导入目标" value={targetId ?? 'new'} disabled={locked}
               options={[{ value: 'new', label: '创建新资料' }, ...items.map((item) => ({ value: item.source_id, label: `${item.name}：导入新版本` }))]}

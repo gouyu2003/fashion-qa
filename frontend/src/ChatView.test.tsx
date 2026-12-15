@@ -386,4 +386,42 @@ describe('continuous chat', () => {
     expect(screen.getByRole('textbox', { name: '聊天消息' })).toHaveValue('刚才比较的面料中，哪些可以机洗？哪些只能手洗，或者仍需供应商确认？')
     expect(sendChatMessage).not.toHaveBeenCalled()
   })
+
+  it('renders linked swatch images and enterprise metadata rows on fabric cards', async () => {
+    const assistant: ChatMessage = {
+      ...message('a', '推荐 M1PC2411444ZR-2 印花植绒面料。 [1]'),
+      result: {
+        verified: true,
+        supporting_evidence: [
+          {
+            sq_id: 'sq_1',
+            text: '- **卡号** M1PC2411444ZR-2\n- **面料名称** 印花植绒\n- **成分** 100%锦纶\n- **克重** 85GSM\n- **门幅** 145CM\n- **面料分类** 面料-梭织类-染色类\n- **工艺** 染色\n- **密度与织法** 100*80\n- **参考单价** 18.0 元/米',
+            source_title: 'fabtank.json',
+            source_id: 'fab_src',
+            source_version: 1,
+            filename: 'fabtank.json',
+            chunk_id: 'c_fab',
+            location_kind: 'row',
+            record_id: 'json:1',
+            media_type: 'image/jpeg',
+            asset_filename: 'M1PC2411444ZR-2_印花植绒.jpg',
+          },
+        ],
+      },
+    }
+    vi.mocked(getChatMessages).mockResolvedValue({ items: [assistant] })
+    show('/chat/a')
+    await screen.findByText(/推荐 M1PC2411444ZR-2/)
+    fireEvent.click(within(screen.getByRole('region', { name: '面料对比速览 · 1 款' }))
+      .getByRole('button', { name: /^对比面料 M1PC2411444ZR-2/ }))
+    const drawer = within(await screen.findByRole('dialog', { name: '资料工作台' }))
+    const table = within(drawer.getByRole('table', { name: '面料对比表' }))
+    expect(table.getByRole('rowheader', { name: '分类与工艺' })).toBeInTheDocument()
+    expect(table.getByRole('rowheader', { name: '密度与织法' })).toBeInTheDocument()
+    expect(table.getByRole('rowheader', { name: '参考单价' })).toBeInTheDocument()
+    fireEvent.click(drawer.getByRole('radio', { name: '卡片' }))
+    const card = within(drawer.getByRole('article', { name: '面料 M1PC2411444ZR-2' }))
+    expect(card.getByRole('button', { name: '放大原图 M1PC2411444ZR-2_印花植绒.jpg' })).toBeInTheDocument()
+    expect(card.getByText(/18\.0 元\/米/)).toBeInTheDocument()
+  })
 })

@@ -12,6 +12,8 @@ export interface DocumentLocation {
   lineEnd?: number
   headingPath?: string[]
   recordId?: string
+  mediaType?: string
+  assetFilename?: string
 }
 
 export interface FabricCardData extends DocumentLocation {
@@ -25,6 +27,12 @@ export interface FabricCardData extends DocumentLocation {
   width?: string
   handfeel?: string
   sheerness?: string
+  category?: string
+  process?: string
+  thickness?: string
+  density?: string
+  price?: string
+  supplier?: string
   care?: string
   careStatus: CareStatus
   simulated: boolean
@@ -58,7 +66,7 @@ function field(text: string, labels: string[]): string | undefined {
     const match = text.match(pattern)
     if (!match) continue
     const value = match[1].replace(/^[-–—]\s*/, '').trim()
-    if (value) return value
+    if (value && !/^(?:-|–|—|n\/a|na|null|none)$/i.test(value)) return value
   }
   return undefined
 }
@@ -105,6 +113,12 @@ export function parseFabric(text: string, location: DocumentLocation): FabricCar
     width: plain(field(text, ['门幅', '幅宽', '有效门幅'])),
     handfeel: plain(field(text, ['手感与透感', '手感'])),
     sheerness: plain(field(text, ['透感'])),
+    category: plain(field(text, ['面料分类', '分类'])),
+    process: plain(field(text, ['工艺'])),
+    thickness: plain(field(text, ['厚薄'])),
+    density: plain(field(text, ['密度与织法', '密度', '织法'])),
+    price: plain(field(text, ['参考单价', '单价'])),
+    supplier: plain(field(text, ['供应商'])),
     care,
     careStatus: careStatusOf(care),
     simulated,
@@ -138,6 +152,14 @@ function mergeFabric(target: FabricCardData, next: FabricCardData): FabricCardDa
     width: target.width ?? next.width,
     handfeel: target.handfeel ?? next.handfeel,
     sheerness: target.sheerness ?? next.sheerness,
+    category: target.category ?? next.category,
+    process: target.process ?? next.process,
+    thickness: target.thickness ?? next.thickness,
+    density: target.density ?? next.density,
+    price: target.price ?? next.price,
+    supplier: target.supplier ?? next.supplier,
+    mediaType: target.mediaType ?? next.mediaType,
+    assetFilename: target.assetFilename ?? next.assetFilename,
     care: target.care ?? next.care,
     careStatus: target.care ? target.careStatus : next.careStatus,
     lineStart: target.lineStart === undefined || (next.lineStart !== undefined && next.lineStart < target.lineStart)
@@ -168,6 +190,8 @@ export function collectFabricCards(evidence: Array<Partial<SupportingEvidence>> 
       lineEnd: item.location_kind ? undefined : item.line_end,
       headingPath: item.heading_path,
       recordId: item.record_id,
+      mediaType: item.media_type,
+      assetFilename: item.asset_filename,
     }
     const parsed = parseFabric(text, location)
     if (!parsed) continue
