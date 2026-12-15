@@ -67,7 +67,7 @@ def test_system_scope_exposes_compact_profile_without_paths_or_prompts(tmp_path,
 def test_v5_context_validation_and_planner_prompt_injection(tmp_path, monkeypatch):
     env = _setup_fashion_chat(tmp_path, monkeypatch, retrieval_mode='bm25')
     conv = env.chat.create({'system_id': env.system['system_id'], 'draft_revision': 1}, 'align-1')
-    assert conv['chat_policy_version'] == POLICY_VERSION == 'chat-hybrid-v5'
+    assert conv['chat_policy_version'] == POLICY_VERSION == 'chat-hybrid-v6'
 
     captured_prompts = {'context': [], 'planner': [], 'validator': []}
 
@@ -134,8 +134,8 @@ def test_v5_context_validation_and_planner_prompt_injection(tmp_path, monkeypatc
     state = detail.run.final_state
     assert detail.run.status == 'completed'
     assert state['verified'] is True
-    assert state['chat_context']['policy_version'] == 'chat-hybrid-v5'
-    assert state['chat_context']['prompt_version'] == PROMPT_VERSION == 'chat-context-v5'
+    assert state['chat_context']['policy_version'] == 'chat-hybrid-v6'
+    assert state['chat_context']['prompt_version'] == PROMPT_VERSION == 'chat-context-v6'
     assert state['chat_context']['alignment_applied'] is True
     assert len(state['chat_context']['aligned_queries']) == 2
     assert 'dimensions' in captured_prompts['context'][0]

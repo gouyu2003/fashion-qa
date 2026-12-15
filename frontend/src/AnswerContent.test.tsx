@@ -75,3 +75,29 @@ it('does not treat single tilde numeric ranges as strikethrough while keeping do
   expect(deleted).toHaveLength(1)
   expect(deleted[0]).toHaveTextContent('旧标准已废止')
 })
+
+it('renders web supplement and safe external web_evidence isolated from local citations', () => {
+  render(<AnswerContent result={{
+    verified: false,
+    failure_type: 'insufficient',
+    verification_applicable: true,
+    response_parts: [
+      { kind: 'knowledge', content: '当前知识源没有找到相关资料。' },
+      { kind: 'web', content: '据行业报道，再生纤维素正加快应用 [W1]。' },
+    ],
+    web_evidence: [
+      { web_id: 'W1', title: '2027 环保趋势报告', url: 'https://example.com/eco', snippet: '莱赛尔产能持续扩大。', source: 'bing' },
+      { web_id: 'W2', title: '不安全链接', url: 'javascript:alert(1)', snippet: '应仅显示文本而不渲染链接', source: 'unknown' },
+    ],
+  }} />)
+  const knowledge = screen.getByRole('region', { name: '知识库部分' })
+  const web = screen.getByRole('region', { name: '联网补充' })
+  expect(within(knowledge).getByText('资料不足')).toBeInTheDocument()
+  expect(within(web).getByText('联网来源')).toBeInTheDocument()
+  const webSources = screen.getByRole('region', { name: '联网参考来源' })
+  const link = within(webSources).getByRole('link', { name: '2027 环保趋势报告' })
+  expect(link).toHaveAttribute('href', 'https://example.com/eco')
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  expect(within(webSources).queryByRole('link', { name: '不安全链接' })).not.toBeInTheDocument()
+  expect(within(webSources).getByText('不安全链接')).toBeInTheDocument()
+})

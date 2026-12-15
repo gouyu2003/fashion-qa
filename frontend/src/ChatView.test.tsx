@@ -424,4 +424,16 @@ describe('continuous chat', () => {
     expect(card.getByRole('button', { name: '放大原图 M1PC2411444ZR-2_印花植绒.jpg' })).toBeInTheDocument()
     expect(card.getByText(/18\.0 元\/米/)).toBeInTheDocument()
   })
+
+  it('defaults web search toggle to off and submits webSearch=true when toggled on', async () => {
+    show('/chat/a')
+    const toggle = await screen.findByRole('button', { name: '联网搜索' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    const input = screen.getByRole('textbox', { name: '聊天消息' })
+    fireEvent.change(input, { target: { value: '最新国际面料趋势是什么？' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledWith('a', '最新国际面料趋势是什么？', expect.any(String), true))
+  })
 })

@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { Alert, Button, Drawer, Dropdown, Input, Modal, Select, Skeleton, Tag } from 'antd'
 import type { TextAreaRef } from 'antd/es/input/TextArea'
 import { DeleteOutlined, EditOutlined, EllipsisOutlined, PlusOutlined } from '@ant-design/icons'
-import { ArrowUp, ArrowUpRight, BookOpen, Check, Copy, FileText, Layers, Moon, PanelLeft, Pencil, Square, Sun } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, BookOpen, Check, Copy, FileText, Globe, Layers, Moon, PanelLeft, Pencil, Square, Sun } from 'lucide-react'
 import AnswerContent from './AnswerContent'
 import useAnswerDraft from './useAnswerDraft'
 import type { AnswerDraft } from './useAnswerDraft'
@@ -171,7 +171,7 @@ function MessageBody({ message, onDetail, onWorkbench, selection, followUps, onF
   const isUser = message.role === 'user'
   const streaming = !isUser && draft?.runId === message.run_id
     && (message.status === 'running' || (message.status === 'completed' && draft.pending)) ? draft : undefined
-  const draftParts = streaming ? (['knowledge', 'general'] as const).filter(kind => streaming.parts[kind] !== undefined)
+  const draftParts = streaming ? (['knowledge', 'web', 'general'] as const).filter(kind => streaming.parts[kind] !== undefined)
     .map(kind => ({ kind, content: streaming.parts[kind] ?? '' })) : undefined
   const answer = draftParts ? draftParts.map(part => part.content).join('\n\n')
     : message.content || message.result.response_parts?.map(part => part.content).join('\n\n') || message.result.answer || ''
@@ -235,6 +235,7 @@ export default function ChatView() {
   const [conversation, setConversation] = useState<Conversation>()
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [question, setQuestion] = useState('')
+  const [webSearch, setWebSearch] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [listError, setListError] = useState('')
@@ -323,7 +324,11 @@ export default function ChatView() {
         request = { ...request, conversationId: created.conversation_id }
         savePendingChat(request, origin)
       }
-      await sendChatMessage(request.conversationId!, request.question, request.requestId)
+      if (request.webSearch) {
+        await sendChatMessage(request.conversationId!, request.question, request.requestId, true)
+      } else {
+        await sendChatMessage(request.conversationId!, request.question, request.requestId)
+      }
       signal?.throwIfAborted()
       clearPendingChat(request, origin)
       localStorage.removeItem(draftKey(origin))
@@ -485,7 +490,7 @@ export default function ChatView() {
       ...(conversation.system_ref.kind === 'draft' ? { draft_revision: conversation.system_ref.draft_revision } : { system_version: conversation.system_ref.system_version }) } : selection
     if (!frozenSelection) { setError('请先选择一个可运行的系统与版本。'); return }
     const request: PendingChat = { createId: crypto.randomUUID(), requestId: crypto.randomUUID(), conversationId,
-      question: text.trim(), selection: frozenSelection }
+      question: text.trim(), selection: frozenSelection, ...(webSearch ? { webSearch: true } : {}) }
     setPending(request); void performSubmit(request, conversationId)
   }
 
@@ -621,7 +626,19 @@ export default function ChatView() {
             disabled={!question.trim() || composerDisabled || (!conversationId && !selection)} />}
         </form>
         <div className="chat-composer-meta">
-          <span><Layers size={13} aria-hidden="true" />{sourceStatus}</span>
+          <span className="chat-composer-meta-left">
+            <span><Layers size={13} aria-hidden="true" />{sourceStatus}</span>
+            <button
+              type="button"
+              className={`chat-web-toggle${webSearch ? ' is-active' : ''}`}
+              aria-pressed={webSearch}
+              disabled={composerDisabled}
+              onClick={() => setWebSearch(prev => !prev)}
+            >
+              <Globe size={13} aria-hidden="true" />
+              <span>联网搜索</span>
+            </button>
+          </span>
           <span className="chat-keyboard-hint">Enter 发送 · Shift+Enter 换行</span>
         </div>
       </div>

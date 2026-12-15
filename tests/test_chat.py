@@ -649,8 +649,8 @@ def test_queued_run_still_uses_routed_generation_with_its_frozen_prompt(chat, mo
     assert chat.store.send(key, '你好', 'original')['run_id'] == queued['run_id']
     calls.clear()
     next_run = finish(chat, chat.store.send(key, '你好', 'new')).run
-    assert next_run.final_state['chat_context']['policy_version'] == 'chat-hybrid-v5'
-    assert next_run.final_state['chat_context']['prompt_version'] == 'chat-context-v5'
+    assert next_run.final_state['chat_context']['policy_version'] == 'chat-hybrid-v6'
+    assert next_run.final_state['chat_context']['prompt_version'] == 'chat-context-v6'
     assert [general for general, _ in calls] == [True]
 
 

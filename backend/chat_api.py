@@ -33,6 +33,7 @@ class CreateConversation(StrictSpec):
 class SendMessage(StrictSpec):
     client_request_id: str = Field(min_length=1, max_length=100)
     question: str = Field(min_length=1, max_length=2000)
+    web_search: bool = False
 
     @model_validator(mode='after')
     def nonempty(self):
@@ -92,6 +93,9 @@ def messages(conversation_id: str, request: Request):
 @router.post('/{conversation_id}/messages', status_code=202)
 def send(conversation_id: str, body: SendMessage, request: Request):
     admin = is_admin(request)
-    submitted = chat_store(request).send(conversation_id, body.question, body.client_request_id, published_only=not admin)
+    submitted = chat_store(request).send(
+        conversation_id, body.question, body.client_request_id,
+        published_only=not admin, web_search=body.web_search,
+    )
     return submitted if admin else {**activity_view(submitted),
         **pick(submitted, 'conversation_id', 'user_message_id', 'assistant_message_id')}

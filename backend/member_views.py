@@ -42,6 +42,11 @@ def answer_view(state):
                  'line_start', 'line_end', 'char_start', 'char_end', *EXTRA_LOCATION_FIELDS)
             for item in state['supporting_evidence']
         ]
+    if state.get('web_evidence'):
+        result['web_evidence'] = [
+            pick(item, 'web_id', 'title', 'url', 'snippet', 'source', 'published_at', 'query')
+            for item in state['web_evidence']
+        ]
     return result
 
 

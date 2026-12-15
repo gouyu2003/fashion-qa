@@ -310,6 +310,14 @@ textarea {
   min-height: 100dvh;
   padding-left: var(--sidebar-width);
 }
+.app-shell:has(.chat-workspace) {
+  height: 100dvh;
+  overflow: hidden;
+}
+.app-shell:has(.chat-workspace) > .app-content {
+  height: 100%;
+  overflow: hidden;
+}
 
 .app-sidebar {
   position: fixed;

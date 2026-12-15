@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { StreamEvent } from './types'
 
-type Part = 'knowledge' | 'general'
+type Part = 'knowledge' | 'general' | 'web'
 export interface AnswerDraft {
   runId: string
   parts: Partial<Record<Part, string>>
@@ -29,7 +29,7 @@ export default function useAnswerDraft(runId?: string) {
         const parts: AnswerDraft['parts'] = {}
         let changed = previous?.runId !== next.runId
         let pending = false
-        for (const part of ['knowledge', 'general'] as const) {
+        for (const part of ['knowledge', 'web', 'general'] as const) {
           const value = next.parts[part]
           if (value === undefined) continue
           const old = previous?.runId === next.runId ? previous.parts[part] ?? '' : ''
@@ -50,7 +50,7 @@ export default function useAnswerDraft(runId?: string) {
     if (!runId || event.run_id !== runId || !['answer_reset', 'answer_delta', 'answer_done'].includes(event.type)) return
     if (event.answer_sequence !== undefined && event.answer_sequence <= cursor.current) return
     const { part, text } = event.payload
-    if ((part !== 'knowledge' && part !== 'general') || typeof text !== 'string') return
+    if ((part !== 'knowledge' && part !== 'general' && part !== 'web') || typeof text !== 'string') return
     if (event.answer_sequence !== undefined) cursor.current = event.answer_sequence
     const previous = target.current?.runId === runId ? target.current.parts : {}
     const value = event.type === 'answer_delta' ? (previous[part] ?? '') + text : text

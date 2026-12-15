@@ -189,6 +189,16 @@ export interface SupportingEvidence extends EvidenceLocation {
   source_id?: string
 }
 
+export interface WebEvidence {
+  web_id: string
+  title: string
+  url: string
+  snippet: string
+  source?: string
+  published_at?: string
+  query?: string
+}
+
 export interface ModelRequestDiagnostic {
   exception_type?: string | null
   http_status?: number | null
@@ -227,7 +237,7 @@ export interface ModelDiagnostics {
 }
 
 export interface RunResult {
-  response_parts?: { kind: 'knowledge' | 'general'; content: string }[]
+  response_parts?: { kind: 'knowledge' | 'general' | 'web'; content: string }[]
   verification_applicable?: boolean
   chat_context?: {
     intent: string
@@ -239,8 +249,15 @@ export interface RunResult {
     policy_version?: string
     knowledge_question?: string
     general_question?: string
+    alignment_applied?: boolean
+    aligned_queries?: string[]
+    alignment_note?: string
+    needs_web_search?: boolean
+    web_query?: string
+    web_search_error?: string
     model_diagnostics?: ModelDiagnostics
     general_diagnostics?: ModelDiagnostics
+    web_diagnostics?: ModelDiagnostics
   }
   request_error?: ModelRequestDiagnostic
   protocol_calls?: Record<string, import('./protocolTypes').ProtocolCall>
@@ -263,6 +280,7 @@ export interface RunResult {
   conflict_note?: string
   verification_note?: string
   supporting_evidence?: SupportingEvidence[]
+  web_evidence?: WebEvidence[]
   validation_retry_count?: number
 }
 

@@ -11,6 +11,18 @@ class GeneralResponseError(ValueError):
     pass
 
 
+class WebResponseError(ValueError):
+    pass
+
+
+WEB_INSTRUCTIONS = '''你是问答平台的联网补充助手。请严格根据提供的联网搜索结果（web_results）回答问题，可使用 Markdown。
+只陈述 web_results 中有明确依据的外部信息，并在对应语句末尾用 [W1]、[W2] 形式标注来源编号（编号须与输入中的 web_id 一致）。
+不要把联网搜索结果冒充为本地绑定知识库已核验的事实，不要编造未在 web_results 中出现的网址、指标或产品规格。
+如果提供了本轮知识库结果，请作为上下文参考，仅补充本地缺失或需外部时效性验证的部分。
+若联网结果仍不足以确认某些细节，请明确说明边界。只输出 JSON：{"answer":"非空的联网补充正文"}。
+不要输出思维过程。'''
+
+
 class GeneralResponse(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     answer: str = Field(min_length=1)
@@ -52,8 +64,29 @@ def knowledge_part(state):
     return {'kind': 'knowledge', 'content': content}
 
 
+def web_response(chat, question, web_results, knowledge, collector):
+    from src.llm import build_chat_model
+    config = chat['config']
+    model_config = {**config['general_model_config'], 'temperature': 0.2, 'system_prompt': WEB_INSTRUCTIONS}
+    prompt = WEB_INSTRUCTIONS + '\n输入数据：\n' + json.dumps({
+        'system': config['system_scope'],
+        'messages': to_llm_messages(chat['history']),
+        'question': question,
+        'knowledge_result': knowledge,
+        'web_results': web_results,
+    }, ensure_ascii=False)
+    usage = collector.for_agent('chat_web')
+    data, diagnostics = invoke_json(build_chat_model({'model_config': model_config}),
+        prompt, 1, usage, validate=GeneralResponse.model_validate,
+        max_tokens=model_config['max_tokens'], answer_part='web')
+    usage.check_cancelled()
+    if data is None:
+        raise WebResponseError('联网补充回答生成失败，请稍后重试。')
+    return GeneralResponse.model_validate(data).answer, diagnostics
+
+
 def assemble_parts(parts):
     if len(parts) == 1:
         return parts[0]['content']
-    titles = {'knowledge': '知识库部分', 'general': '通用部分'}
+    titles = {'knowledge': '知识库部分', 'web': '联网补充', 'general': '通用部分'}
     return '\n\n'.join(f"### {titles[part['kind']]}\n\n{part['content']}" for part in parts)

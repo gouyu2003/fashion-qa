@@ -53,7 +53,7 @@ def _build_default_graph(context: RunContext, usage_collector: LLMUsageCollector
                 agents[key] = {**agent, '_topic_search': True}
         snapshot = {**snapshot, 'agents': agents}
         context = context.model_copy(update={'config_snapshot': snapshot})
-    if chat_config.get('policy_version') == 'chat-hybrid-v5' or snapshot.get('_chat_resolution'):
+    if chat_config.get('policy_version') in ('chat-hybrid-v5', 'chat-hybrid-v6') or snapshot.get('_chat_resolution'):
         from src.runtime.chat_context import knowledge_alignment_instructions
         align_text = knowledge_alignment_instructions(snapshot, snapshot.get('_chat_resolution'))
         if align_text:
@@ -118,6 +118,7 @@ FINAL_FIELDS = (
     "conflict_note",
     "verification_note",
     "supporting_evidence",
+    "web_evidence",
     "validation_retry_count",
     "expert_results",
     "model_diagnostics",
@@ -331,9 +332,13 @@ class RunService:
             clarification = None
             hybrid = False
             knowledge_question = general_question = ''
+            web_search_enabled = False
+            needs_web_search = False
+            web_query = ''
             if chat:
-                from src.runtime.chat_context import ROUTED_POLICY_VERSIONS, resolve_context
+                from src.runtime.chat_context import ALIGNED_POLICY_VERSIONS, ROUTED_POLICY_VERSIONS, resolve_context
                 hybrid = chat['config'].get('policy_version') in ROUTED_POLICY_VERSIONS
+                web_search_enabled = bool(chat.get('web_search_enabled'))
                 usage_collector.check_cancelled()
                 node_call_count += 1
                 yield make_event('node_started', node='chat_context', cycle=1,
@@ -354,10 +359,12 @@ class RunService:
                     if hybrid:
                         knowledge_question = resolution['knowledge_question']
                         general_question = resolution['general_question']
+                        needs_web_search = bool(web_search_enabled and resolution.get('needs_web_search'))
+                        web_query = str(resolution.get('web_query') or '').strip()
                         state.update(verification_applicable=bool(knowledge_question), verified=False,
-                                     failure_type='none', supporting_evidence=[])
+                                     failure_type='none', supporting_evidence=[], web_evidence=[])
                     execution_context = context.model_copy(update={'question': knowledge_question if hybrid else resolution['resolved_question']})
-                    if hybrid and chat['config'].get('policy_version') == 'chat-hybrid-v5':
+                    if hybrid and chat['config'].get('policy_version') in ALIGNED_POLICY_VERSIONS:
                         execution_context = execution_context.model_copy(
                             update={'config_snapshot': {**execution_context.config_snapshot, '_chat_resolution': resolution}}
                         )
@@ -367,10 +374,11 @@ class RunService:
                                      ('chat_context', 'verification_applicable', 'answer', 'verified',
                                       'failure_type', 'supporting_evidence', 'verification_note'))})
                 if hybrid:
-                    yield make_event('route_decided', node='chat_context', cycle=1, payload={
-                        'target': 'clarification' if clarification else 'knowledge' if knowledge_question else 'chat_general',
-                        'reason': 'clarification' if clarification else 'mixed' if knowledge_question and general_question else
-                                  'knowledge' if knowledge_question else 'general'})
+                    target = ('clarification' if clarification else 'knowledge' if knowledge_question
+                              else 'web_search' if needs_web_search else 'chat_general')
+                    reason = ('clarification' if clarification else 'mixed' if knowledge_question and general_question
+                              else 'knowledge' if knowledge_question else 'web_search' if needs_web_search else 'general')
+                    yield make_event('route_decided', node='chat_context', cycle=1, payload={'target': target, 'reason': reason})
             execute_knowledge = clarification is None and (not hybrid or bool(knowledge_question))
             workflow = (
                 WorkflowSpec.model_validate(context.config_snapshot["workflow_spec"])
@@ -464,7 +472,9 @@ class RunService:
                         )
 
             if hybrid and clarification is None:
-                from src.runtime.chat_response import assemble_parts, general_response, knowledge_part
+                from src.runtime.chat_response import (
+                    WebResponseError, assemble_parts, general_response, knowledge_part, web_response,
+                )
                 parts = []
                 if knowledge_question:
                     usage_collector.check_cancelled()
@@ -480,14 +490,99 @@ class RunService:
                                      payload={'agent_name': '知识库回复整理', 'output': {
                                          'response_parts': list(parts), 'answer': state['answer'],
                                          'verification_applicable': True}})
+                insufficient_knowledge = (
+                    bool(knowledge_question)
+                    and state.get('verified') is not True
+                    and state.get('failure_type') == 'insufficient'
+                )
+                if web_search_enabled and (needs_web_search or insufficient_knowledge):
+                    from src.knowledge.web_search import WebSearchError, search_web
+                    usage_collector.check_cancelled()
+                    search_query = (
+                        web_query
+                        or (resolution.get('aligned_queries') or [''])[0]
+                        or knowledge_question
+                        or resolution.get('resolved_question')
+                        or context.question
+                    )
+                    node_call_count += 1
+                    yield make_event('node_started', node='web_search', cycle=1,
+                                     payload={'agent_name': '联网搜索', 'input': {'query': search_query}})
+                    search_started = self.clock()
+                    web_results = []
+                    search_error = None
+                    try:
+                        search_payload = search_web(search_query)
+                        web_results = search_payload['results']
+                        state['web_evidence'] = web_results
+                        yield make_event('node_completed', node='web_search', cycle=1,
+                                         duration_ms=max(0, round((self.clock() - search_started) * 1000)),
+                                         payload={'agent_name': '联网搜索', 'output': {
+                                             'web_evidence': web_results,
+                                             'provider': search_payload['provider'],
+                                             'query': search_payload['query'],
+                                         }})
+                    except WebSearchError as exc:
+                        search_error = str(exc)
+                        state['chat_context']['web_search_error'] = search_error
+                        yield make_event('node_completed', node='web_search', cycle=1,
+                                         duration_ms=max(0, round((self.clock() - search_started) * 1000)),
+                                         payload={'agent_name': '联网搜索', 'output': {'error': search_error, 'web_evidence': []}})
+                    if search_error:
+                        web_text = f'联网搜索暂不可用：{search_error}'
+                        parts.append({'kind': 'web', 'content': web_text})
+                        if usage_collector.answer_stream is not None:
+                            usage_collector.answer_stream.replace('web', web_text)
+                        state.update(response_parts=parts, answer=assemble_parts(parts))
+                    elif web_results:
+                        usage_collector.check_cancelled()
+                        node_call_count += 1
+                        yield make_event('node_started', node='chat_web', cycle=1,
+                                         payload={'agent_name': '联网补充', 'input': {'query': search_query}})
+                        web_started = self.clock()
+                        knowledge_ctx = ({'verified': state.get('verified') is True, 'answer': parts[0]['content'],
+                                          'failure_type': state.get('failure_type', 'none')} if parts else None)
+                        try:
+                            with observe('chat_web'):
+                                web_answer, web_diag = web_response(
+                                    chat, resolution.get('resolved_question') or search_query,
+                                    web_results, knowledge_ctx, usage_collector,
+                                )
+                            parts.append({'kind': 'web', 'content': web_answer})
+                            if usage_collector.answer_stream is not None:
+                                usage_collector.answer_stream.replace('web', web_answer)
+                            state.update(response_parts=parts, answer=assemble_parts(parts))
+                            state['chat_context']['web_diagnostics'] = web_diag
+                        except WebResponseError as exc:
+                            state['chat_context']['web_search_error'] = str(exc)
+                            fallback_web = f'联网补充整理失败：{exc}'
+                            parts.append({'kind': 'web', 'content': fallback_web})
+                            if usage_collector.answer_stream is not None:
+                                usage_collector.answer_stream.replace('web', fallback_web)
+                            state.update(response_parts=parts, answer=assemble_parts(parts))
+                        yield make_event('node_completed', node='chat_web', cycle=1,
+                                         duration_ms=max(0, round((self.clock() - web_started) * 1000)),
+                                         payload={'agent_name': '联网补充', 'output': _public_mapping(state,
+                                             ('chat_context', 'answer', 'response_parts', 'web_evidence',
+                                              'verification_applicable', 'verified', 'failure_type',
+                                              'supporting_evidence', 'verification_note'))})
+                    else:
+                        empty_web = f'已联网搜索「{search_query}」，但未获取到可用的网页参考结果。'
+                        parts.append({'kind': 'web', 'content': empty_web})
+                        if usage_collector.answer_stream is not None:
+                            usage_collector.answer_stream.replace('web', empty_web)
+                        state.update(response_parts=parts, answer=assemble_parts(parts))
+                    if not knowledge_question and not general_question:
+                        state['verification_note'] = '联网搜索结果来自外部网页，未经过本地知识库证据核验。'
                 if general_question:
                     usage_collector.check_cancelled()
                     node_call_count += 1
                     yield make_event('node_started', node='chat_general', cycle=1,
                                      payload={'agent_name': '通用回答', 'input': {'question': general_question}})
                     general_started = self.clock()
-                    knowledge = ({'verified': state.get('verified') is True, 'answer': parts[0]['content'],
-                                  'failure_type': state.get('failure_type', 'none')} if parts else None)
+                    knowledge_items = [part for part in parts if part['kind'] == 'knowledge']
+                    knowledge = ({'verified': state.get('verified') is True, 'answer': knowledge_items[0]['content'],
+                                  'failure_type': state.get('failure_type', 'none')} if knowledge_items else None)
                     with observe('chat_general'):
                         answer, diagnostics = general_response(chat, general_question, knowledge, usage_collector)
                     parts.append({'kind': 'general', 'content': answer})

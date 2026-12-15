@@ -77,3 +77,33 @@
 .answer-citation-marker button:hover { background: var(--selection); }
 .answer-citation-index { color: var(--muted); font-size: 12px; line-height: 2; }
 .answer-citation-index .answer-citation-marker { vertical-align: baseline; }
+.answer-web-sources {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--subtle);
+}
+.answer-web-sources-title {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.answer-web-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.answer-web-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+}
+.answer-web-item-body { min-width: 0; }
+.answer-web-item-body a { font-weight: 500; word-break: break-word; }
+.answer-web-item-body small { margin-left: 6px; color: var(--muted); }
+.answer-web-item-body p { margin: 2px 0 0; color: var(--muted); line-height: 1.45; }

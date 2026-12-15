@@ -30,7 +30,7 @@ def sync_chat_message(db, record):
             part, text = payload['part'], payload['text']
             parts[part] = parts.get(part, '') + text if row['event_type'] == 'answer_delta' else text
         from src.runtime.chat_response import assemble_parts
-        content = assemble_parts([{'kind': kind, 'content': parts[kind]} for kind in ('knowledge', 'general') if parts.get(kind)])
+        content = assemble_parts([{'kind': kind, 'content': parts[kind]} for kind in ('knowledge', 'web', 'general') if parts.get(kind)])
     now = utcnow()
     db.execute('UPDATE messages SET status=?,content=?,context_json=?,result_json=?,error=?,finished_at=? '
                'WHERE run_id=? AND role=\'assistant\'',
@@ -181,7 +181,7 @@ class ChatStore:
                 raise ExecutionFailure('请先停止当前会话的运行，再删除会话。')
             db.execute('DELETE FROM conversations WHERE conversation_id=?', (key,))
 
-    def send(self, key, question, request_key, *, published_only=False):
+    def send(self, key, question, request_key, *, published_only=False, web_search=False):
         conversation = self.get(key)
         if published_only and conversation['system_ref'].get('kind') != 'published':
             raise ExecutionFailure('企划成员只能使用已发布系统。', 403)
@@ -193,7 +193,7 @@ class ChatStore:
             source_id=snapshot.get('source', {}).get('source_id'), record_id=snapshot.get('dataset', {}).get('record_id'),
             workflow_id=workflow['protocol_id'], method_id=workflow['method_id'], protocol_id=workflow['protocol_id'],
             model_name=next(iter(models)) if len(models) == 1 else 'multiple', code_version=code_version(), config_snapshot=snapshot)
-        fingerprint = request_fingerprint({'conversation_id': key, 'question': question})
+        fingerprint = request_fingerprint({'conversation_id': key, 'question': question, 'web_search': bool(web_search)})
 
         def prepare(current):
             with self.repository._connection() as db:
@@ -203,6 +203,7 @@ class ChatStore:
                 'turn_index': max((m['turn_index'] for m in history), default=0) + 1,
                 'history': bounded_history(history),
                 'has_history': any(m['role'] == 'assistant' and m['status'] == 'completed' and m['content'] for m in history),
+                'web_search_enabled': bool(web_search),
                 'config': context_config(snapshot)}
             return current
 

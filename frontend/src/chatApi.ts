@@ -55,6 +55,7 @@ export interface PendingChat {
   conversationId?: string
   question: string
   selection: ChatSelection
+  webSearch?: boolean
 }
 export class ChatApiError extends Error {
   constructor(message: string, public status: number, public activeRunId?: string) { super(message) }
@@ -76,7 +77,12 @@ export const getChatMessages = (id: string, signal?: AbortSignal) => json<{ item
 export const createConversation = (selection: ChatSelection, requestId: string) => json<Conversation>('', 'POST', { ...selection, client_request_id: requestId })
 export const renameConversation = (id: string, title: string) => json<Conversation>(path(id), 'PATCH', { title })
 export const deleteConversation = (id: string) => json<void>(path(id), 'DELETE')
-export const sendChatMessage = (id: string, question: string, requestId: string) => json<{ run_id: string; conversation_id: string }>(`${path(id)}/messages`, 'POST', { question, client_request_id: requestId })
+export const sendChatMessage = (id: string, question: string, requestId: string, webSearch?: boolean) =>
+  json<{ run_id: string; conversation_id: string }>(`${path(id)}/messages`, 'POST', {
+    question,
+    client_request_id: requestId,
+    ...(webSearch ? { web_search: true } : {}),
+  })
 export const pendingChatPrefix = () => accountStorageKey('chat.pending.')
 const pendingKey = (id?: string) => pendingChatPrefix() + (id || 'new')
 
