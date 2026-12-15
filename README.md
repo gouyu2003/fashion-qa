@@ -2,7 +2,12 @@
 
 基于 LangGraph 的多智能体协同问答系统，已实现运行轨迹持久化、配置驱动的协作流程、用户材料导入与知识源版本管理、阶段 4.0 的问答修复与最小 HotpotQA 批量评测、阶段 4.1 的用户问答系统配置管理，以及阶段 4.2 的动态智能体实例与配置编辑。当前自适应方法标识为 `multi_agent_adaptive_v1`。
 
-阶段 4.3 已接入用户协作协议的草稿/不可变版本管理、受约束的阶段与路由编辑，以及共用校验与编译入口的固定流水线、反馈重试流水线、单专家问答、多专家汇总、Lead Agent 和 Debate 六种起始模板。离线验证通过；真实模型验收待授权，阶段 4.2/4.3 的浏览器人工验收合并进行，详见 [阶段 4.3 实现与验收](docs/stage43-validation.md)。
+阶段 4.3 已接入用户协作协议的草稿/不可变版本管理、受约束的阶段与路由编辑，以及共用校验与编译入口的固定流水线、反馈重试流水线、单专家问答、多专家汇总、Lead Agent、Debate 与受控 ReAct 推理检索七种起始模板。离线验证通过；真实模型验收待授权，阶段 4.2/4.3 的浏览器人工验收合并进行，详见 [阶段 4.3 实现与验收](docs/stage43-validation.md)。
+
+在此基础上，面向多轮对话 `/chat` 工作台新增三阶段增强：
+1. **知识库能力画像与需求翻译对齐（`profile-v1` / `chat-hybrid-v6`）**：为已导入知识源构建结构与维度画像，将“少女感、通勤平整、不透肉”等宏观设计需求翻译为库内颗粒度检索线索；
+2. **默认关闭、按需开启的联网搜索（`web_search`）**：默认优先对接本机 Docker SearXNG（也支持 `bocha` / `tavily` / `serper`），仅在 `/chat` 手动开启「联网搜索」且确有必要时触发，并将 `web_evidence` 与本地 `supporting_evidence / verified` 严格隔离展示；
+3. **受控 ReAct 推理检索协议（`react`）**：在通用协议引擎中新增 `reason_act -> review` 模板，支持多轮拆分 `local_search` / `web_search` 与改词重搜，并具备步数、资源、去重与外网权限四重受控保护。
 
 默认流程使用 Planner、Retriever、Answer-Validator 三个智能体，保留“固定流水线”和“反馈重试”。用户系统另支持单专家问答、多专家串行或并行汇总，可创建 1～5 个独立实例。知识源可选择预置 HotpotQA 记录，也可通过界面或 CLI 导入一组中文、英文或混合的 UTF-8 TXT/MD 文件。用户可以选择知识源及版本、测试问答，并从实时结果和历史记录追溯到具体文件与原文位置。
 
@@ -12,11 +17,11 @@
 
 阶段 4.0 的验收与复跑说明见 [docs/stage4-validation.md](docs/stage4-validation.md)。最小实验入口为 `python -m src.evaluation.batch`，输入数据与实验数据库保存在被 Git 忽略的 `data/experiments/`，固定样本清单和可审阅报告保存在 `docs/`。
 
-阶段 5～6 新增六组基线实验入口 `python -m src.evaluation.experiment`：固定数据用途与样本、冻结方法配置、断点恢复、首次尝试与补跑分开统计，并导出 Joint 指标、配对比较与人工错误审阅表。配置位于 `experiments/`，完整命令见 [六组实验终端操作说明](docs/stage5-6-usage.md)，工程验证见 [阶段 5～6 验证记录](docs/stage5-6-validation.md)。真实模型试跑和正式实验均由用户手动启动；工具开发完成不代表已有论文实验结果。
+阶段 5～6 新增七组基线实验入口 `python -m src.evaluation.experiment`（原六组基线已扩展纳入 `react`）：固定数据用途与样本、冻结方法配置、断点恢复、首次尝试与补跑分开统计，并导出 Joint 指标、配对比较与人工错误审阅表。配置位于 `experiments/`，完整命令见 [六组实验终端操作说明](docs/stage5-6-usage.md)，工程验证见 [阶段 5～6 验证记录](docs/stage5-6-validation.md)。真实模型试跑和正式实验均由用户手动启动；工具开发完成不代表已有论文实验结果。
 
 运行历史现可只读查看已登记的独立实验库：在“入口筛选”选择“批量实验”，再选择 V0 或 V1，可查看每组十题及失败记录的答案、证据、用量和轨迹。登记表为 `system-design/experiments/history.json`；本地需保留对应实验数据。接口、存储隔离和验收说明见 [docs/experiment-history-validation.md](docs/experiment-history-validation.md)。
 
-平台新增“批量评测”：上传并版本化问题库，比较标准六组或已发布用户系统，冻结任务后由独立后台进程执行，查看进度、逐题轨迹和比较报告。创建任务不调用模型；启动和补跑需在页面明确确认。数据独立保存在 `data/evaluations/`，使用说明与限制见 [平台批量评测](docs/platform-evaluation.md)。
+平台新增“批量评测”：上传并版本化问题库，比较标准七组基线（含 `ReAct 智能体`）或已发布用户系统，冻结任务后由独立后台进程执行，查看进度、逐题轨迹和比较报告。创建任务不调用模型；启动和补跑需在页面明确确认。数据独立保存在 `data/evaluations/`，使用说明与限制见 [平台批量评测](docs/platform-evaluation.md)。
 
 ## 系统结构
 
@@ -26,11 +31,13 @@
 
 ```text
 React + TypeScript (frontend/)
-  ├─ 实时问答：选择流程、知识源和版本
-  ├─ 运行历史：轨迹、证据、统计、JSONL 导出
-  ├─ 知识源：多文件上传、版本查看、片段预览
-  ├─ 我的系统：动态实例编辑、协议版本绑定、草稿、试运行、不可变发布版本
-  └─ 协作协议：阶段/路由编辑、配置校验、草稿、不可变发布版本
+  ├─ 对话工作台 (/chat)：多轮会话、需求对齐、按需联网开关、分段回复、面料/原文侧边栏
+  ├─ 实时运行 (/run)：选择流程/系统、知识源和版本
+  ├─ 运行历史 (/history)：轨迹、证据、统计、JSONL 导出
+  ├─ 知识源 (/knowledge)：多文件上传、版本与画像、片段预览
+  ├─ 我的系统 (/systems)：动态实例编辑、协议版本绑定、草稿、试运行、不可变发布版本
+  ├─ 协作协议 (/protocols)：阶段/路由编辑、7 种模板配置校验、草稿、不可变发布版本
+  └─ 批量评测：版本化问题库、7 组标准基线或已发布系统对比实验
           │ HTTP / SSE
           ▼
 FastAPI (backend/)              CLI (main.py / src.knowledge.cli)
@@ -38,19 +45,20 @@ FastAPI (backend/)              CLI (main.py / src.knowledge.cli)
           ├─────────── 共用服务 ────────────┤
           │                               │
           ▼                               ▼
-RunService + 配置驱动 Runtime       知识源导入服务
-          │                       解析 → 切分 → 建索引 → 发布版本
-          ▼                               │
-LangGraph                                 ▼
-  Planner → Retriever → Answer-Validator   知识源 SQLite + 原件/片段/索引
-  固定流程：一次验证后结束                  data/knowledge/
-  反馈流程：证据不足返回检索，冲突返回规划     │
-          │                                │
-          ├─ Retriever：本地 BM25 ←─────────┘
-          │  选择预置 HotpotQA 或固定版本的用户文档
+RunService + 多协议 Runtime        知识源导入与画像服务
+  ├─ chat_context (v6)：分流 + 对齐  解析 → 切分 → 建索引 → 画像 (profile-v1)
+  ├─ 协议图引擎（LangGraph）                 │
+  │    ├─ Planner/Retriever/Validator       ▼
+  │    ├─ Expert / Lead / Debate    知识源 SQLite + 原件/片段/索引
+  │    └─ ReAct：reason_act ──► review  data/knowledge/
+  │              │      ▲
+  │              ▼      │
+  │        local_search / web_search (默认关，按需开启，例如本机 Docker SearXNG)
+  └─ 后置整理：knowledge + web_evidence 严格隔离 + general 补充
+          │
           ▼
-运行记录 + 有序轨迹 SQLite
-data/runtime/runs.sqlite3
+运行/会话记录 SQLite         系统 / 协议 / 评测数据
+data/runtime/runs.sqlite3    data/systems/ · data/protocols/ · data/evaluations/
 ```
 
 前端负责用户交互，后端提供接口适配；智能体、路由、Runtime 和知识源导入逻辑位于 `src/`。问答 API 与 CLI 共用 `RunService`，界面上传与 CLI 导入共用知识源导入服务。运行记录库与知识源管理库分别保存，现有命令行入口 `python main.py` 保持可用。
@@ -61,6 +69,7 @@ data/runtime/runs.sqlite3
 - Node.js 22
 - npm 10+
 - 可访问的 OpenAI 兼容模型接口及其 API Key；项目示例使用阿里云百炼托管的 DeepSeek
+- （可选）Docker Desktop：仅在启用本机零成本 SearXNG 联网搜索服务时需要
 
 项目不会提交 `.env`。先复制 `.env.example`，再在本机填写真实配置。
 
@@ -90,6 +99,21 @@ Copy-Item .env.example .env
 生成模型默认使用 `deepseek-v4.1-flash-1017`。模型名优先使用智能体 `model_config.model_name`，缺省时从 `DEEPSEEK_MODEL` 读取。新提交的问答和新建评测会将旧别名 `deepseek-v4.1-flash` 固定为 `deepseek-v4.1-flash-1017`，执行配置会记录具体 ID。已保存的历史运行和已冻结的评测继续按原配置追溯。语义检索的 embedding 由知识源单独配置。
 
 后端与 CLI 启动时加载 `.env`。单纯导入材料和本地检索不调用外部模型；执行问答需要模型连接配置。
+
+### 联网搜索配置（可选）
+
+`/chat` 页面的联网搜索开关默认关闭、按需开启。后端 [web_search.py](src/knowledge/web_search.py) 支持多种搜索引擎后端，可在 `.env` 中按需要配置：
+
+| 变量 | 用途 |
+| --- | --- |
+| `MAQA_WEB_SEARCH_PROVIDER` | 引擎选择：`searxng` / `bocha` / `tavily` / `serper` / `disabled`；默认 `searxng` |
+| `SEARXNG_BASE_URL` | 本机 SearXNG 地址，默认 `http://127.0.0.1:8080`（通过本地回环并显式绕过代理） |
+| `BOCHA_API_KEY` | 选填；使用博查搜索时填写 |
+| `TAVILY_API_KEY` | 选填；使用 Tavily 搜索时填写 |
+| `SERPER_API_KEY` | 选填；使用 Serper Google 搜索时填写 |
+| `MAQA_WEB_SEARCH_DISABLED` | 设为 `1` 时强制禁用全部外部联网请求 |
+
+若在本机使用 SearXNG，需提前启动 Docker 容器并打开 JSON 输出格式；当 `MAQA_DISABLE_MODEL_CALLS=1` 时，外部联网调用同样会自动关闭。
 
 ### 前端
 
@@ -128,7 +152,7 @@ npm run dev
 
 HTTP 客户端先向 `/api/v1/auth/login` 登录，保留响应 Cookie。POST、PUT、PATCH 和 DELETE 请求携带同源 `Origin` 及登录返回的 `X-CSRF-Token`，登录请求本身只需 `Origin`。直接调用 `src/` 的 CLI 仍使用本地命令行入口。
 
-前端页面使用独立路由：`/run`（实时运行）、`/history`（运行历史）、`/knowledge`（知识源）、`/systems`（我的系统）和 `/protocols`（协作协议）。访问根路径会跳转到 `/run`，支持直接打开页面和浏览器前进、后退。系统历史筛选保存在地址参数中，例如 `/history?systemId=sys_a`；清除系统筛选会移除此参数。
+前端页面使用独立路由：`/chat`（多轮对话工作台）、`/run`（实时运行）、`/history`（运行历史）、`/knowledge`（知识源）、`/systems`（我的系统）和 `/protocols`（协作协议），并包含批量评测视图入口。访问根路径默认跳转到 `/chat`，支持直接打开页面和浏览器前进、后退。系统历史筛选保存在地址参数中，例如 `/history?systemId=sys_a`；清除系统筛选会移除此参数。
 
 应用内切页会保留实时问答状态，以及系统、协议编辑器中尚未保存的内容。实时问答已与页面连接分离，整页刷新可按保存的运行 ID 继续查看轨迹和结果；系统/协议编辑器仍不提供未保存草稿恢复。
 
@@ -177,7 +201,13 @@ TXT 按空行分段，Markdown 识别以 `#` 至 `######` 加空白开头的标�
 
 向量化复用 `.env` 中面向百炼的 `DEEPSEEK_API_KEY` 和业务空间域名，调用 `text-embedding-v4`。构建时提交材料片段，检索时提交查询。启用前确认该 Key 具备向量模型权限，并在「临时问答」为预置演示材料构建索引。
 
-HotpotQA 六组实验 CLI 的新配置使用 `"schema_version": 2`，可显式设置 `"retrieval_mode": "hybrid"`、`"embedding"` 或 `"bm25"`。已有 v1 配置继续使用 BM25。网页评测的逐题材料模式在任务启动后构建并复用逐题向量。
+HotpotQA 基线实验 CLI 的新配置使用 `"schema_version": 2`，可显式设置 `"retrieval_mode": "hybrid"`、`"embedding"` 或 `"bm25"`。已有 v1 配置继续使用 BM25。网页评测的逐题材料模式在任务启动后构建并复用逐题向量。
+
+## 多轮对话、需求对齐、联网搜索与 ReAct 协议
+
+- **知识库画像与需求翻译对齐（`profile-v1` / `chat-hybrid-v6`）**：导入文档版本时会自动构建结构与主题维度画像（[profile.py](src/knowledge/profile.py)），亦可通过 `POST /api/v1/knowledge/sources/{source_id}/versions/{version}/profile` 补建或生成语义摘要。`/chat` 在 `chat_context` 阶段结合所绑定的知识源画像，将“少女感”“上身平整、不透肉”“可正常机洗”等宏观设计需求翻译为库内属性维度与检索线索（`aligned_queries`、`alignment_note`）注入后续 Planner / Expert / Lead；若库内确实无覆盖则诚实维持 `insufficient` 边界。服装面料示例集与对齐对比脚本见 [eval_alignment_cases.json](data/fashion-demo/eval_alignment_cases.json) 和 [eval_fashion_alignment.py](scripts/eval_fashion_alignment.py)。
+- **多轮工作台与按需联网（`POST /api/v1/conversations/{conversation_id}/messages`）**：会话工作台 `/chat` 采用固定视口内部滚动与多段流式输出（`knowledge` / `web` / `general`），支持在侧边栏对比面料卡并追溯原文位置。消息请求新增 `web_search: bool = False` 字段；开启时，传统固定/多智能体流程会在前置判定需要实时外网资料或本地 `insufficient` 时调用一次 `web_search` 并单独生成 `联网补充` 与 `联网参考来源（W1..Wn）`。外部网页证据严格保存于 `web_evidence`，不写入 `supporting_evidence`，也不改变本地 `verified` 核验结果。
+- **受控 ReAct 协议模板（`react`）**：协作协议新增 `ReAct 推理检索` 模板（`reason_act` 绑定 1 个 Expert 槽位，完成后或超限转入 `review` 校验阶段）。智能体可按 `Thought -> Action -> Observation` 循环自主拆解多主题问题，依次调用 `local_search`、`web_search` 或 `finish` 并按结果动态改词重搜。执行全程受 `max_visits`（超限经 `on_limit='review'` 收口）、`ResourceGuard` 预算、同查询重复熔断以及联网开关隔离四重约束；批量评测对比实验（`MethodId='react'`，可配 `react_steps`）默认关闭外部联网，以保证与另外六种基线在同题材料下的公平对比。
 `verified` 是模型的内部验证结果，不能代替标准答案准确率。
 
 CLI 使用同一个导入服务。在项目根目录执行：
@@ -208,6 +238,7 @@ HTTP 接口：
 | `GET /api/v1/knowledge/sources/{source_id}` | 查看版本、文件概况和错误 |
 | `DELETE /api/v1/knowledge/sources/{source_id}` | 删除可选来源，保留快照材料；重复删除返回成功，导入中返回 409 |
 | `POST /api/v1/knowledge/sources/{source_id}/versions` | multipart 多个 `files`，导入整套材料的新版本 |
+| `POST /api/v1/knowledge/sources/{source_id}/versions/{version}/profile` | 查看或按需构建该知识源版本的 `profile-v1` 能力画像与可选语义摘要 |
 | `GET /api/v1/knowledge/sources/{source_id}/versions/{version}/chunks` | 使用 `limit`、`offset` 分页预览片段 |
 | `GET /api/v1/knowledge/sources/{source_id}/versions/{version}/files/{filename}` | 登录后查看该版本登记的原图。传入 `thumbnail=true` 可取缩略图 |
 
@@ -218,10 +249,19 @@ HTTP 接口：
 
 ## 验证
 
-后端与现有核心测试：
+后端与现有核心测试（建议在离线环境变量 `MAQA_DISABLE_MODEL_CALLS=1` 下运行，确保不触发外部模型与外部网页请求）：
 
 ```powershell
+$env:MAQA_DISABLE_MODEL_CALLS = '1'
 .\venv\Scripts\python.exe -m pytest
+```
+
+针对本轮新增能力的专项测试与离线画像检查脚本：
+
+```powershell
+$env:MAQA_DISABLE_MODEL_CALLS = '1'
+.\venv\Scripts\python.exe -m pytest tests/test_knowledge_profile.py tests/test_chat_alignment.py tests/test_web_search.py tests/test_react_protocol.py -q
+.\venv\Scripts\python.exe scripts/eval_fashion_alignment.py --profile-only
 ```
 
 常规测试默认排除 `integration` 标记的真实模型测试。`pytest.ini` 已固定 `--basetemp=.pytest-tmp`，直接运行上面的命令即可，不需要再手动补 `--basetemp`。
@@ -266,6 +306,6 @@ npm run build
 
 ## 当前边界
 
-当前支持 Planner、Retriever、Expert、Validator、Lead 五类注册角色，保留四种原有执行模板的兼容入口；协作协议页提供六种可保存和版本化的起始模板，新系统统一选择个人协议的明确发布版本或草稿修订。每套系统 1～5 个实例，支持 HotpotQA 单条记录和中文、英文或混合 TXT/MD 多文件知识源。前端提供实例/协议配置、实时问答、运行历史和材料版本管理。
+当前支持 Planner、Retriever、Expert、Validator、Lead 五类注册角色，保留四种原有执行模板的兼容入口；协作协议页提供七种可保存和版本化的起始模板（含 `ReAct 推理检索`），新系统统一选择个人协议的明确发布版本或草稿修订；批量评测同时支持七组标准基线（含 `react`）。每套系统 1～5 个实例，支持 HotpotQA 单条记录和中文、英文或混合 TXT/MD/表格/文档/图片多文件知识源。前端提供 `/chat` 多轮对话（含按需联网搜索与面料对照侧栏）、实例/协议配置、实时问答、运行历史、批量评测和材料版本管理。
 每个检索角色绑定一个材料版本。多专家可以分别绑定不同材料，由审核者汇总证据。
 首版用户协议支持顺序、单层并行汇合、白名单条件路由和有限循环。独立智能体库、跨运行记忆、自进化学习、系统包导出、异机启动、任意嵌套图和稳定的非流式对外问答 API 属于后续阶段。
