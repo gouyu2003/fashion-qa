@@ -1,6 +1,8 @@
 """HTTP session policy and account endpoints."""
 import hmac
+import re
 from typing import Annotated, Literal
+from uuid import uuid4
 
 from anyio import to_thread
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -14,6 +16,7 @@ COOKIE = 'maqa_session'
 CSRF_HEADER = 'X-CSRF-Token'
 PUBLIC = {('GET', '/api/v1/health'), ('POST', '/api/v1/auth/login')}
 DOCS = {'/docs', '/docs/oauth2-redirect', '/redoc', '/openapi.json'}
+PUBLISHED_CHAT = re.compile(r'/api/v1/published/[^/]+/chat')
 MEMBER = {
     ('GET', '/api/v1/auth/me'), ('POST', '/api/v1/auth/logout'), ('PUT', '/api/v1/auth/password'),
     ('GET', '/api/v1/conversations'), ('POST', '/api/v1/conversations'),
@@ -58,6 +61,12 @@ async def authenticate(request: Request, call_next):
     ):
         return auth_response(403, '本机演示模式只允许回环访问。')
     method = request.method
+    if method == 'POST' and PUBLISHED_CHAT.fullmatch(path):
+        # Only this exact route uses server credentials. Cookies are never a fallback.
+        request.state.published_request_id = uuid4().hex
+        response = await call_next(request)
+        response.headers['Cache-Control'] = 'no-store, no-transform'
+        return response
     public = (method, path) in PUBLIC
     if not public:
         request.state.session = await to_thread.run_sync(store.session, session_token(request))
@@ -89,6 +98,9 @@ def is_admin(request):
 def enforce_role(request: Request):
     route = request.scope.get('route')
     key = (request.method, getattr(route, 'path', request.url.path))
+    if key == ('POST', '/api/v1/published/{system_id}/chat') and hasattr(request.state, 'published_request_id'):
+        # The published endpoint verifies its HTTPBearer dependency, never a session.
+        return
     if key not in PUBLIC and not is_admin(request) and key not in MEMBER:
         raise HTTPException(403, '此操作仅限管理员。')
 

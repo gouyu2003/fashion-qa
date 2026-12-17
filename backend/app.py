@@ -38,6 +38,8 @@ from backend.member_views import MemberRunSummary, activity_view, run_view
 from backend.knowledge_api import router as knowledge_router
 from backend.systems_api import router as systems_router
 from backend.systems_api import templates_router
+from backend.published_api import router as published_router, error_response as published_error
+from src.runtime.published import PublishedError, PublishedService
 from backend.protocols_api import router as protocols_router
 from backend.evaluations_api import router as evaluations_router
 from backend.chat_api import router as chat_router
@@ -111,6 +113,7 @@ async def lifespan(app: FastAPI):
     app.state.system_store = SystemStore()
     app.state.chat = ChatStore(service.repository, app.state.interactive, app.state.system_store, admin_id)
     app.state.chat.initialize()
+    app.state.published = PublishedService(app.state.interactive, app.state.system_store)
     app.state.interactive.reconcile_all()
     app.state.knowledge_store = KnowledgeStore()
     app.state.knowledge_store.recover_interrupted()
@@ -121,6 +124,7 @@ async def lifespan(app: FastAPI):
         del app.state.run_service
         del app.state.knowledge_store
         del app.state.system_store
+        del app.state.published
         del app.state.auth
 
 
@@ -133,6 +137,7 @@ app = FastAPI(
 app.state.run_service_factory = build_default_run_service
 app.include_router(knowledge_router)
 app.include_router(systems_router)
+app.include_router(published_router)
 app.include_router(templates_router)
 app.include_router(protocols_router)
 app.include_router(evaluations_router)
@@ -142,10 +147,13 @@ app.include_router(users_router)
 
 app.middleware('http')(authenticate)
 app.add_exception_handler(AuthError, auth_error)
+app.add_exception_handler(PublishedError, published_error)
 
 
 @app.exception_handler(RequestValidationError)
 async def safe_validation(request: Request, exc: RequestValidationError):
+    if hasattr(request.state, 'published_request_id'):
+        return published_error(request, PublishedError(422, 'invalid_request', '请检查问题、用户标识和会话参数。'))
     if request.url.path.startswith(('/api/v1/auth/', '/api/v1/users')):
         return auth_response(422, '账号信息格式不正确，请核对用户名与密码长度。')
     return await request_validation_exception_handler(request, exc)
@@ -355,7 +363,7 @@ def submit_question(body: BackgroundQuestionRequest, request: Request):
     excluded = {'client_request_id'} | ({'retrieval_mode'} if body.retrieval_mode is None else set())
     fingerprint = request_fingerprint(body.model_dump(exclude=excluded))
     key = body.client_request_id or uuid4().hex
-    if key.startswith('chat:'):
+    if key.startswith(('chat:', 'published:')):
         raise HTTPException(422, '提交编号无效。')
     existing = manager.existing(key, fingerprint)
     if existing:

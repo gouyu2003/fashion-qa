@@ -27,6 +27,10 @@ class ExecutionFailure(ValueError):
         self.active_run_id = active_run_id
 
 
+class SubmissionBusy(ExecutionFailure):
+    """The single interactive execution slot or its reservation lock is busy."""
+
+
 def seconds_since(timestamp):
     return max(0, (datetime.now(timezone.utc)-datetime.fromisoformat(timestamp)).total_seconds())
 
@@ -68,7 +72,7 @@ class InteractiveRuns:
                     db.execute('BEGIN IMMEDIATE')
                     active = db.execute("SELECT r.run_id FROM interactive_runs i JOIN runs r USING(run_id) WHERE r.status='running'").fetchone()
                     if active:
-                        raise ExecutionFailure('已有实时问答在运行，请查看运行历史或停止后再提交。', active_run_id=active['run_id'])
+                        raise SubmissionBusy('已有实时问答在运行，请查看运行历史或停止后再提交。', active_run_id=active['run_id'])
                     if prepare:
                         context = prepare(context)
                     self.repository.create_run(RunRecord(context=context, status='running', started_at=datetime.now(timezone.utc)))
@@ -100,7 +104,7 @@ class InteractiveRuns:
         except ValueError as exc:
             if isinstance(exc, ExecutionFailure):
                 raise
-            raise ExecutionFailure('另一项问答操作正在提交，请稍后重试。') from exc
+            raise SubmissionBusy('另一项问答操作正在提交，请稍后重试。') from exc
 
     def settle(self, run_id, status, code, message):
         return settle_run(self.repository, run_id, status, code, message)

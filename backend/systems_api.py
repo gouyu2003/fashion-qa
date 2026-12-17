@@ -63,6 +63,7 @@ def get_system(system_id: str, request: Request):
 @router.delete('/{system_id}')
 def delete_system(system_id: str, request: Request, expected_revision: int = Query(ge=1)):
     request.app.state.system_store.delete(system_id, expected_revision)
+    request.app.state.published.revoke_system(system_id)
     return {'deleted': True, 'system_id': system_id}
 
 

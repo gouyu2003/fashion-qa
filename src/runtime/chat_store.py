@@ -14,9 +14,30 @@ from src.runtime.system_store import pin_snapshot_generation_models
 from src.runtime.version import code_version
 
 
+def chat_run_context(snapshot, question):
+    """Use identical pinned workflow and model selection for both chat transports."""
+    snapshot = deepcopy(snapshot)
+    pin_snapshot_generation_models(snapshot)
+    workflow = snapshot['workflow_spec']
+    models = {a['model_config']['model_name'] for a in snapshot['agents'].values() if a.get('model_config', {}).get('model_name')}
+    return RunContext(run_id=uuid4().hex, entrypoint='api', question=question,
+        source_id=snapshot.get('source', {}).get('source_id'), record_id=snapshot.get('dataset', {}).get('record_id'),
+        workflow_id=workflow['protocol_id'], method_id=workflow['method_id'], protocol_id=workflow['protocol_id'],
+        model_name=next(iter(models)) if len(models) == 1 else 'multiple', code_version=code_version(), config_snapshot=snapshot)
+
+
+def chat_turn(key, history, config, web_search=False):
+    return {'conversation_id': key,
+            'turn_index': max((m['turn_index'] for m in history), default=0) + 1,
+            'history': bounded_history(history),
+            'has_history': any(m['role'] == 'assistant' and m['status'] == 'completed' and m['content'] for m in history),
+            'web_search_enabled': bool(web_search), 'config': config}
+
+
 def sync_chat_message(db, record):
     """Called in the Run terminal transaction; never creates/migrates archive tables."""
-    if not record.context.config_snapshot.get('_chat'):
+    chat = record.context.config_snapshot.get('_chat')
+    if not chat or chat.get('published_api'):
         return
     state = record.final_state or {}
     content = state.get('answer', '')
@@ -185,26 +206,14 @@ class ChatStore:
         conversation = self.get(key)
         if published_only and conversation['system_ref'].get('kind') != 'published':
             raise ExecutionFailure('企划成员只能使用已发布系统。', 403)
-        snapshot = deepcopy(conversation['config_snapshot'])
-        pin_snapshot_generation_models(snapshot)
-        workflow = snapshot['workflow_spec']
-        models = {a['model_config']['model_name'] for a in snapshot['agents'].values() if a.get('model_config', {}).get('model_name')}
-        context = RunContext(run_id=uuid4().hex, entrypoint='api', question=question,
-            source_id=snapshot.get('source', {}).get('source_id'), record_id=snapshot.get('dataset', {}).get('record_id'),
-            workflow_id=workflow['protocol_id'], method_id=workflow['method_id'], protocol_id=workflow['protocol_id'],
-            model_name=next(iter(models)) if len(models) == 1 else 'multiple', code_version=code_version(), config_snapshot=snapshot)
+        context = chat_run_context(conversation['config_snapshot'], question)
         fingerprint = request_fingerprint({'conversation_id': key, 'question': question, 'web_search': bool(web_search)})
 
         def prepare(current):
             with self.repository._connection() as db:
                 self._row(db, key)
             history = self.messages(key)
-            current.config_snapshot['_chat'] = {'conversation_id': key,
-                'turn_index': max((m['turn_index'] for m in history), default=0) + 1,
-                'history': bounded_history(history),
-                'has_history': any(m['role'] == 'assistant' and m['status'] == 'completed' and m['content'] for m in history),
-                'web_search_enabled': bool(web_search),
-                'config': context_config(snapshot)}
+            current.config_snapshot['_chat'] = chat_turn(key, history, context_config(current.config_snapshot), web_search)
             return current
 
         def reserved(current):

@@ -167,7 +167,8 @@ def test_react_duplicate_query_and_max_visits_on_limit_review(workspace, tmp_pat
     assert detail.run.final_state['verified'] is True
 
 
-def test_chat_with_react_skips_duplicate_posthoc_web_search(workspace, tmp_path, monkeypatch):
+@pytest.mark.parametrize('transport', ['chat', 'published', 'offline', 'unavailable', 'empty'])
+def test_chat_with_react_skips_duplicate_posthoc_web_search(workspace, tmp_path, monkeypatch, transport):
     item = _create_react_system(workspace, tmp_path)
     workspace[1].publish(item['system_id'], 1)
     repository = SQLiteRunRepository(tmp_path / 'runs.sqlite3')
@@ -195,7 +196,7 @@ def test_chat_with_react_skips_duplicate_posthoc_web_search(workspace, tmp_path,
             'knowledge_question': q,
             'general_question': '',
             'clarification': '',
-            'needs_web_search': True,
+            'needs_web_search': transport in ('chat', 'published'),
             'web_query': 'recycled lyocell certification',
             'alignment_applied': True,
             'aligned_queries': ['MF-301783'],
@@ -231,14 +232,38 @@ def test_chat_with_react_skips_duplicate_posthoc_web_search(workspace, tmp_path,
 
     monkeypatch.setattr('src.agents.answer_validator.default_llm', lambda config: ChatModel())
 
-    pending = store.send(conv['conversation_id'], '查再生莱赛尔环保认证并结合本地库选料', 'req-react-1', web_search=True)
+    question = '查再生莱赛尔环保认证并结合本地库选料'
+    if transport == 'chat':
+        pending = store.send(conv['conversation_id'], question, 'req-react-1', web_search=True)
+    else:
+        from src.runtime.published import PublishedService
+        from src.knowledge.web_search import WebSearchError
+        published = PublishedService(manager, workspace[1])
+        key = published.create(item['system_id'], 'v1', 'test', None, owner, allow_web_search=True)
+        if transport in ('unavailable', 'empty'):
+            def lookup(q):
+                web_calls.append(q)
+                if transport == 'unavailable':
+                    raise WebSearchError('private diagnostic')
+                return dict(provider='test', query=q, results=[])
+            monkeypatch.setattr('src.knowledge.web_search.search_web', lookup)
+        pending = published.submit(key, question, 'alice', None, 'req-react-1', web_search=transport != 'offline')
     detail = service.run(repository.get_run(pending['run_id']).context, prepared=True)
     assert detail.run.status == 'completed', detail.run.error
+    state = detail.run.final_state
+    if transport == 'offline':
+        assert not web_calls and state['chat_context']['web_search_status'] == 'disabled'
+        return
     # ReAct already performed web_search once inside the protocol graph; no duplicate post-hoc search_web call.
     assert web_calls == ['recycled lyocell certification']
     kinds = [p['kind'] for p in detail.run.final_state['response_parts']]
     assert kinds == ['knowledge', 'web']
     assert detail.run.final_state['verified'] is True
+    if transport in ('unavailable', 'empty'):
+        assert state['chat_context']['web_search_status'] == ('no_results' if transport == 'empty' else 'unavailable')
+        assert not state['web_evidence'] and 'private diagnostic' not in state['answer']
+        return
+    assert state['chat_context']['web_search_status'] == 'completed'
     assert [w['web_id'] for w in detail.run.final_state['web_evidence']] == ['W1']
 
 

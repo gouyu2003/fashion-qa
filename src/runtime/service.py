@@ -348,7 +348,7 @@ class RunService:
                                          'prompt_version': chat['config']['prompt_version']}
                 with observe('chat_context'):
                     resolution = resolve_context(chat, context.question, usage_collector)
-                state['chat_context'] = resolution
+                state['chat_context'] = dict(resolution, web_search_status='not_needed' if web_search_enabled else 'disabled')
                 usage_collector.check_cancelled()
                 if resolution['intent'] == 'clarification':
                     clarification = resolution['clarification']
@@ -498,7 +498,11 @@ class RunService:
                     and state.get('failure_type') == 'insufficient'
                 )
                 pre_collected_web = list(state.get('web_evidence') or [])
-                if web_search_enabled and (pre_collected_web or needs_web_search or insufficient_knowledge):
+                # A ReAct tool can run even when the router did not ask for an extra lookup.
+                tool_outcomes = {call['output'].get('web_search_outcome')
+                                 for call in (state.get('protocol_calls') or {}).values()
+                                 if call.get('kind') == 'react' and call.get('output', {}).get('web_search_outcome')}
+                if web_search_enabled and (pre_collected_web or needs_web_search or insufficient_knowledge or tool_outcomes):
                     from src.knowledge.web_search import WebSearchError, search_web
                     usage_collector.check_cancelled()
                     search_query = (
@@ -510,7 +514,10 @@ class RunService:
                     )
                     web_results = pre_collected_web
                     search_error = None
-                    if not web_results:
+                    if not web_results and not (needs_web_search or insufficient_knowledge):
+                        if 'unavailable' in tool_outcomes:
+                            search_error = '联网搜索暂不可用。'
+                    elif not web_results:
                         node_call_count += 1
                         yield make_event('node_started', node='web_search', cycle=1,
                                          payload={'agent_name': '联网搜索', 'input': {'query': search_query}})
@@ -532,8 +539,10 @@ class RunService:
                             yield make_event('node_completed', node='web_search', cycle=1,
                                              duration_ms=max(0, round((self.clock() - search_started) * 1000)),
                                              payload={'agent_name': '联网搜索', 'output': {'error': search_error, 'web_evidence': []}})
-                    if search_error:
-                        web_text = f'联网搜索暂不可用：{search_error}'
+                    if search_error is not None:
+                        state['chat_context']['web_search_status'] = 'unavailable'
+                        web_text = ('联网搜索暂不可用，未能获取实时信息。' if chat.get('published_api')
+                                    else f'联网搜索暂不可用：{search_error}')
                         parts.append({'kind': 'web', 'content': web_text})
                         if usage_collector.answer_stream is not None:
                             usage_collector.answer_stream.replace('web', web_text)
@@ -557,9 +566,13 @@ class RunService:
                                 usage_collector.answer_stream.replace('web', web_answer)
                             state.update(response_parts=parts, answer=assemble_parts(parts))
                             state['chat_context']['web_diagnostics'] = web_diag
-                        except WebResponseError as exc:
+                            state['chat_context']['web_search_status'] = 'completed'
+                        except (WebResponseError, ModelRequestError) as exc:
+                            usage_collector.check_cancelled()
+                            state['chat_context']['web_search_status'] = 'summary_failed'
                             state['chat_context']['web_search_error'] = str(exc)
-                            fallback_web = f'联网补充整理失败：{exc}'
+                            fallback_web = ('联网补充整理失败，请参考返回的网页来源。' if chat.get('published_api')
+                                            else f'联网补充整理失败：{exc}')
                             parts.append({'kind': 'web', 'content': fallback_web})
                             if usage_collector.answer_stream is not None:
                                 usage_collector.answer_stream.replace('web', fallback_web)
@@ -571,7 +584,9 @@ class RunService:
                                               'verification_applicable', 'verified', 'failure_type',
                                               'supporting_evidence', 'verification_note'))})
                     else:
-                        empty_web = f'已联网搜索「{search_query}」，但未获取到可用的网页参考结果。'
+                        state['chat_context']['web_search_status'] = 'no_results'
+                        empty_web = ('已联网搜索，但未获取到可用的网页参考结果。' if chat.get('published_api')
+                                     else f'已联网搜索「{search_query}」，但未获取到可用的网页参考结果。')
                         parts.append({'kind': 'web', 'content': empty_web})
                         if usage_collector.answer_stream is not None:
                             usage_collector.answer_stream.replace('web', empty_web)

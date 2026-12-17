@@ -235,7 +235,7 @@ def _execute_react_tool(
     sub_questions: list[dict],
     web_items: list[dict],
     history: list[dict],
-) -> tuple[str, list[dict], list[dict], list[dict], list[dict], bool]:
+) -> tuple[str, list[dict], list[dict], list[dict], list[dict], bool, str | None]:
     """Execute one ReAct tool action cleanly with duplicate-query and permission guards."""
     query = decision.query.strip()
     norm_key = (decision.action, ' '.join(query.casefold().split()))
@@ -245,11 +245,11 @@ def _execute_react_tool(
         if item.get('action') in ('local_search', 'web_search')
     }
     if decision.action == 'finish':
-        return '准备汇总已有证据并进入最终审核。', local_groups, [], sub_questions, web_items, True
+        return '准备汇总已有证据并进入最终审核。', local_groups, [], sub_questions, web_items, True, None
     if norm_key in seen_keys:
         repeat_count = sum(1 for item in history if item.get('duplicate_skipped'))
         obs = f'跳过重复检索：此前已查过相同 {decision.action} 条件「{query}」。请换用不同关键词、改换工具或选择 finish。'
-        return obs, local_groups, [], sub_questions, web_items, repeat_count >= 1
+        return obs, local_groups, [], sub_questions, web_items, repeat_count >= 1, None
     if decision.action == 'local_search':
         from src.agents.retriever import retriever_fn
         from src.runtime.nodes import evidence_ids
@@ -266,11 +266,11 @@ def _execute_react_tool(
         else:
             previews = '；'.join(f"{c.get('filename') or c.get('doc_id') or c.get('source_title') or ''}: {c.get('text', '')[:140]}" for c in merged_local[-1]['chunks'][:3])
             obs = f'本地检索「{query}」新增 {added_count} 条证据（总命中 {total_hits} 条）：{previews}'
-        return obs, merged_local, ([merged_local[-1]] if added_count else []), next_sqs, web_items, False
+        return obs, merged_local, ([merged_local[-1]] if added_count else []), next_sqs, web_items, False, None
 
     if not allow_web_search:
         obs = '联网搜索未开启（当前会话仅允许 local_search 或 finish），未发起外部网络请求。'
-        return obs, local_groups, [], sub_questions, web_items, False
+        return obs, local_groups, [], sub_questions, web_items, False, None
 
     from src.knowledge.web_search import WebSearchError, search_web
     try:
@@ -281,9 +281,10 @@ def _execute_react_tool(
         else:
             previews = '；'.join(f"[{r['web_id']}] {r.get('title', '')}: {r.get('snippet', '')[:120]}" for r in added[:4])
             obs = f'联网搜索「{query}」新增 {len(added)} 条外部来源：{previews}'
-        return obs, local_groups, [], sub_questions, merged_web, False
-    except WebSearchError as exc:
-        return f'联网搜索暂不可用：{exc}', local_groups, [], sub_questions, web_items, False
+        return obs, local_groups, [], sub_questions, merged_web, False, 'found' if added else 'no_results'
+    except WebSearchError:
+        # Observations may enter later model prompts. Keep provider diagnostics out of them.
+        return '联网搜索暂不可用，未能获取实时信息。', local_groups, [], sub_questions, web_items, False, 'unavailable'
 
 
 def react_step(stage, agent_id, config, source, input_data, usage, *, retriever, allow_web_search: bool = False):
@@ -331,7 +332,7 @@ def react_step(stage, agent_id, config, source, input_data, usage, *, retriever,
         from src.runtime.protocol_runtime import ProtocolExecutionError
         raise ProtocolExecutionError('ReAct 智能体未返回合法的推理动作。')
     decision = ReActAction.model_validate(result)
-    obs, merged_local, newly_retrieved, next_sqs, merged_web, should_finish = _execute_react_tool(
+    obs, merged_local, newly_retrieved, next_sqs, merged_web, should_finish, web_outcome = _execute_react_tool(
         decision, round_no=round_no, config=config, retriever=retriever, allow_web_search=allow_web_search,
         local_groups=local_groups, sub_questions=sub_questions, web_items=web_items, history=history,
     )
@@ -349,6 +350,7 @@ def react_step(stage, agent_id, config, source, input_data, usage, *, retriever,
         'thought': decision.thought,
         'action': 'react_finish' if should_finish else 'react_continue',
         'react_action': decision.action,
+        **({'web_search_outcome': web_outcome} if web_outcome else {}),
         'query': decision.query.strip(),
         'keywords': list(decision.keywords),
         'summary': decision.summary,

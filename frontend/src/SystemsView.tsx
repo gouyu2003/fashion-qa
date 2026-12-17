@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import PublishedService from './PublishedService'
 import { Alert, Button, Collapse, Input, Modal, Select, Tag, Tooltip } from 'antd'
 import { deleteManagedSystem, getAgentTemplates, getManagedSystem, getManagedSystems, publishManagedSystem, saveManagedSystem } from './api'
 import { DeleteOutlined, SearchOutlined } from './Icons'
@@ -54,6 +55,8 @@ export default function SystemsView({ options, disabled, onUse, onHistory, activ
   const [selected, setSelected] = useState<ManagedSystem>()
   const [fields, setFields] = useState<SystemDraftFields>(empty)
   const [version, setVersion] = useState<string>()
+  const [apiOpen, setApiOpen] = useState(false)
+  useEffect(() => { if (!active) setApiOpen(false) }, [active])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -304,6 +307,7 @@ export default function SystemsView({ options, disabled, onUse, onHistory, activ
                 <SystemConfigPreview document={release} />
                 <div className="ws-row-actions">
                   <Button type="primary" disabled={locked || dirty} onClick={() => use(release, true)}>使用此版本问答</Button>
+                  <Button onClick={() => setApiOpen(true)}>API 服务</Button>
                 </div>
               </> : <p className="ws-hint">选择一个发布版本查看只读配置。</p>}
             </div>
@@ -334,11 +338,15 @@ export default function SystemsView({ options, disabled, onUse, onHistory, activ
       </div>
     </div>
 
+    {active && apiOpen && selected && release && version && <PublishedService
+      key={selected.system_id + version} systemId={selected.system_id} version={version}
+      name={release.name} close={() => setApiOpen(false)} />}
     <Modal title="删除系统" open={Boolean(deleteTarget)} okText="确认删除" cancelText="取消"
       okButtonProps={{ danger: true, disabled }} cancelButtonProps={{ disabled: busy }} confirmLoading={busy}
       closable={!busy} mask={{ closable: !busy }} keyboard={!busy}
       onCancel={() => { if (!busy) setDeleteTarget(undefined) }} onOk={() => void remove()}>
       <p>确定删除「{deleteTarget?.draft.name}」吗？系统草稿及全部发布版本将被删除，已有运行历史仍会保留。</p>
+      {Boolean(deleteTarget?.versions.length) && <p>该系统的全部 API 密钥也将永久失效。</p>}
       {dirty && <p>当前未保存的修改也会丢弃。</p>}
       {error && <Alert type="error" title="删除失败" description={error} />}
     </Modal>

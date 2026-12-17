@@ -156,12 +156,14 @@ def test_web_search_triggers_on_insufficient_only_when_enabled_and_isolates_veri
     off_detail = env.service.run(env.repository.get_run(off_sub['run_id']).context, prepared=True)
     assert web_calls == []
     assert off_detail.run.final_state['web_evidence'] == []
+    assert off_detail.run.final_state['chat_context']['web_search_status'] == 'disabled'
     assert [p['kind'] for p in off_detail.run.final_state['response_parts']] == ['knowledge']
 
     # 2) Toggled ON: insufficient triggers web_search and preserves verified=False.
     on_sub = env.chat.send(conv['conversation_id'], '有没有耐高温阻燃的芳纶特种防护服面料？', 'on-1', web_search=True)
     on_detail = env.service.run(env.repository.get_run(on_sub['run_id']).context, prepared=True)
     state = on_detail.run.final_state
+    assert state['chat_context']['web_search_status'] == 'completed'
     assert len(web_calls) == 1
     assert state['verified'] is False
     assert state['verification_applicable'] is True
