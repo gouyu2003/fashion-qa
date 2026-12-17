@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Alert, Button, Drawer, Empty, Input, Modal, Pagination, Select, Skeleton, Tag } from 'antd'
+import { Alert, Button, Drawer, Empty, Input, Modal, Pagination, Select, Skeleton, Tag, Tooltip } from 'antd'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -9,13 +9,15 @@ import {
 import type { ChunkPage, KnowledgeChunk, KnowledgeSource } from './types'
 import KnowledgeSearch from './KnowledgeSearch'
 import KnowledgeImagePreview from './KnowledgeImagePreview'
+import { CheckCircleFilled, CloseCircleFilled, LoadingOutlined } from './Icons'
 import { evidencePosition } from './EvidenceLocation'
 import { FabricCard } from './FabricCard'
 import { documentKind, hasTrendFacts, parseFabric, parseTrend } from './evidenceFacts'
 import type { DocumentKind } from './evidenceFacts'
 
 const STATUS = { importing: '处理中', ready: '可用', failed: '导入失败' }
-const STATUS_COLOR = { importing: 'processing', ready: 'success', failed: 'error' } as const
+const STATUS_ICON = { importing: LoadingOutlined, ready: CheckCircleFilled, failed: CloseCircleFilled } as const
+const STATUS_ORDER = ['importing', 'ready', 'failed'] as const
 const KIND_LABEL: Record<DocumentKind, string> = { trend: '趋势资料', fabric: '面料卡', other: '其他资料' }
 const KIND_COLOR: Record<DocumentKind, string> = { trend: 'blue', fabric: 'green', other: 'default' }
 const ACCEPTED_FILES = '.txt,.md,.json,.csv,.xlsx,.docx,.pdf,.png,.jpg,.jpeg,.webp'
@@ -342,7 +344,17 @@ export default function KnowledgeView({ disabled, onChanged, onUse, readOnly = f
                 <p>来源 {detail.source_id} · 当前版本 {detail.current_version ?? '无'}</p>
               </div>
               <div className="knowledge-detail-actions">
-                <Tag color={STATUS_COLOR[detail.status]}>{STATUS[detail.status]}</Tag>
+                <div className="knowledge-status" role="img" aria-label={`资料状态：${STATUS[detail.status]}`}>
+                  {STATUS_ORDER.map((key) => {
+                    const Icon = STATUS_ICON[key]
+                    const active = detail.status === key
+                    return <Tooltip key={key} title={STATUS[key]}>
+                      <span className={`knowledge-status-item${active ? ' is-active' : ''}`} data-status={key}>
+                        <Icon spin={active && key === 'importing'} />
+                      </span>
+                    </Tooltip>
+                  })}
+                </div>
                 {!readOnly && <><Button type="primary" disabled={locked || !selectedReady || Boolean(previewError) || chunksLoading}
                   onClick={() => { if (version !== undefined) onUse(detail.source_id, version) }}>用于实时运行</Button>
                 <Button danger disabled={locked || loading || detail.versions.some(entry => entry.status === 'importing')}

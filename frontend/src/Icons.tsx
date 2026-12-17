@@ -1,7 +1,7 @@
 import {
   ArrowDown, ArrowRight, ArrowUp, Bot, BotMessageSquare, Boxes, Check,
   CircleCheck, CirclePause, CirclePlay, CircleX, Clock3, Copy, Database,
-  Download, FileSearch, GitBranch, History, LoaderCircle, Menu, RefreshCw,
+  Download, FileSearch, GitBranch, History, Info, LoaderCircle, Menu, Plus, RefreshCw,
   Search, ShieldCheck, Square, TextWrap, Trash2, Workflow,
 } from 'lucide-react'
 import type { LucideIcon, LucideProps } from 'lucide-react'
@@ -28,11 +28,13 @@ export const DatabaseOutlined = icon(Database)
 export const DownloadOutlined = icon(Download)
 export const FileSearchOutlined = icon(FileSearch)
 export const HistoryOutlined = icon(History)
+export const InfoCircleOutlined = icon(Info)
 export const LoadingOutlined = icon(LoaderCircle)
 export const MenuOutlined = icon(Menu)
 export const MenuUnfoldOutlined = icon(TextWrap)
 export const PauseCircleOutlined = icon(CirclePause)
 export const PlayCircleFilled = icon(CirclePlay)
+export const PlusOutlined = icon(Plus)
 export const ReloadOutlined = icon(RefreshCw)
 export const RobotOutlined = icon(Bot)
 export const SafetyCertificateOutlined = icon(ShieldCheck)

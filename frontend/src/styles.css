@@ -151,7 +151,13 @@ main :is(.knowledge-head, .run-hero, .history-hero, .evaluations-heading, .ws-pa
 .knowledge-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .knowledge-detail-head h2 { font-size: 19px; line-height: 1.4; }
 .knowledge-detail-head p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
-.knowledge-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.knowledge-detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.knowledge-status { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 2px; border-radius: 10px; background: var(--sidebar); border: 1px solid var(--line); flex-shrink: 0; }
+.knowledge-status-item { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; color: var(--muted); font-size: 15px; line-height: 1; transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease; cursor: default; }
+.knowledge-status-item.is-active { background: var(--panel); box-shadow: 0 1px 2px rgba(62, 43, 28, .12), 0 0 0 1px var(--line); color: var(--ink); }
+.knowledge-status-item[data-status="importing"].is-active { color: var(--accent); }
+.knowledge-status-item[data-status="ready"].is-active { color: var(--success); }
+.knowledge-status-item[data-status="failed"].is-active { color: var(--danger); }
 
 .knowledge-facts {
   display: grid;
