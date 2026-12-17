@@ -12,6 +12,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.knowledge.corpus import document_topic_title, load_corpus
+from src.paths import resolve_runtime_path
 
 PROFILE_VERSION = 'profile-v1'
 MAX_DIMENSIONS = 20
@@ -254,7 +255,8 @@ def load_or_build_profile(source: dict[str, Any] | None) -> dict[str, Any] | Non
     resolved_path = source.get('resolved_path')
     if not isinstance(resolved_path, str) or not resolved_path:
         return None
-    return _cached_profile_from_corpus(resolved_path, str(source.get('sha256') or ''), str(source.get('name') or ''))
+    normalized = str(resolve_runtime_path(resolved_path, kind='knowledge'))
+    return _cached_profile_from_corpus(normalized, str(source.get('sha256') or ''), str(source.get('name') or ''))
 
 
 def synthesize_semantic_profile(

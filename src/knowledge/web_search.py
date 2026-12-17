@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import ipaddress
 import os
 from typing import Any
 from urllib.parse import urlparse
@@ -15,7 +16,7 @@ DEFAULT_MAX_RESULTS = 5
 DEFAULT_TIMEOUT_SECONDS = 12.0
 MAX_TITLE_CHARS = 160
 MAX_SNIPPET_CHARS = 400
-_LOOPBACK_HOSTS = frozenset({'127.0.0.1', 'localhost', '::1'})
+_INTERNAL_SEARXNG_HOSTS = frozenset({'127.0.0.1', 'localhost', '::1', 'searxng', 'host.docker.internal'})
 
 
 class WebSearchError(RuntimeError):
@@ -45,7 +46,14 @@ def _safe_http_url(raw: Any) -> str:
 
 def _is_loopback_url(url: str) -> bool:
     host = (urlparse(url).hostname or '').lower()
-    return host in _LOOPBACK_HOSTS
+    if host in _INTERNAL_SEARXNG_HOSTS:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        ip = getattr(ip, 'ipv4_mapped', None) or ip
+        return ip.is_loopback or ip.is_private or ip.is_link_local
+    except ValueError:
+        return False
 
 
 def resolve_provider(explicit: str | None = None) -> str:
@@ -241,7 +249,7 @@ def search_web(
             raise WebSearchError(f'联网搜索请求失败（HTTP {status}）。') from exc
         except httpx.HTTPError as exc:
             if chosen == 'searxng' and bypass_proxy:
-                raise WebSearchError('无法连接到本机 SearXNG（http://127.0.0.1:8080），请确认 Docker 容器已启动。') from exc
+                raise WebSearchError(f'无法连接到 SearXNG（{_target}），请确认搜索服务已启动。') from exc
             raise WebSearchError('联网搜索连接失败或超时，请检查网络或搜索服务状态。') from exc
         except ValueError as exc:
             raise WebSearchError('联网搜索返回了无效的 JSON 数据。') from exc

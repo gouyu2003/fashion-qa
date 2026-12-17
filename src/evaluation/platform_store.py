@@ -21,6 +21,7 @@ from src.evaluation.experiment_store import utcnow
 from src.knowledge.hotpotqa_context import runtime_input
 from src.knowledge.embedding import EmbeddingError, RetrievalMode
 from src.llm import pin_generation_model_id
+from src.paths import resolve_runtime_path
 from src.runtime.system_store import SystemStore, fingerprint, pin_snapshot_generation_models
 
 
@@ -168,22 +169,25 @@ def freeze_materials(snapshot, directory):
     }
     for agent_id, source in sources.items():
         local = deepcopy(source)
+        kind = 'knowledge' if source.get('source_type') == 'document_corpus' else None
         for path_key, hash_key in [('resolved_path', 'sha256'), ('index_path', 'index_sha256')]:
             if path_key not in source:
                 continue
             path = directory / f'{source[hash_key]}.json'
-            copy_checked(source[path_key], path, source[hash_key])
+            copy_checked(resolve_runtime_path(source[path_key], kind=kind), path, source[hash_key])
             local[path_key] = str(path.resolve())
         if (index := local.get('embedding_index')) is not None:
             path = directory / f"{index['vector_sha256']}.npy"
-            copy_checked(index['vector_path'], path, index['vector_sha256'])
+            copy_checked(resolve_runtime_path(index['vector_path'], kind='knowledge'), path, index['vector_sha256'])
             index['vector_path'] = str(path.resolve())
-        for document in source.get('files', []):
-            name = document['original_name']
-            if Path(name).name != name or '/' in name or '\\' in name:
-                raise EvaluationFailure('知识源原件名称无效。')
-            copy_checked(Path(source['resolved_path']).parent / 'originals' / name,
-                         directory / 'originals' / name, document['sha256'])
+        if 'resolved_path' in source:
+            resolved_dir = resolve_runtime_path(source['resolved_path'], kind=kind).parent
+            for document in source.get('files', []):
+                name = document['original_name']
+                if Path(name).name != name or '/' in name or '\\' in name:
+                    raise EvaluationFailure('知识源原件名称无效。')
+                copy_checked(resolved_dir / 'originals' / name,
+                             directory / 'originals' / name, document['sha256'])
         pinned[agent_id] = local
     snapshot['sources'] = pinned
     if snapshot.get('source') and pinned:

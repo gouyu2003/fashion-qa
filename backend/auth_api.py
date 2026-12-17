@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import Field, field_validator
 
-from backend.auth_store import AuthError, SESSION_SECONDS, is_loopback
+from backend.auth_store import AuthError, SESSION_SECONDS, is_allowed_local_client
 from src.runtime.specs import StrictSpec
 
 COOKIE = 'maqa_session'
@@ -57,7 +57,9 @@ async def authenticate(request: Request, call_next):
         return await call_next(request)
     store = request.app.state.auth
     if not store.settings.enterprise and (
-        not request.client or not is_loopback(request.client.host) or request.url.hostname not in ('localhost', '127.0.0.1', '::1')
+        not request.client
+        or not is_allowed_local_client(request.client.host, allow_private=store.settings.allow_private_clients)
+        or request.url.hostname not in ('localhost', '127.0.0.1', '::1')
     ):
         return auth_response(403, '本机演示模式只允许回环访问。')
     method = request.method

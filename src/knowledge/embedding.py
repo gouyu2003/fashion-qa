@@ -20,6 +20,7 @@ from src.knowledge.corpus import digest, document_topic_title, json_bytes
 from src.model_errors import REQUEST_RETRY_POLICY, error_diagnostic
 from src.observability import current_observer
 from src.process_lock import process_lock
+from src.paths import resolve_runtime_path, to_portable_path
 
 RetrievalMode = Literal['bm25', 'embedding', 'hybrid']
 MODEL = 'text-embedding-v4'
@@ -179,7 +180,7 @@ def load_index(retriever, index):
     if not isinstance(index, dict) or any(index.get(key) != value for key, value in identity.items()):
         raise EmbeddingError('embedding_index_mismatch', '向量索引与当前语料或百炼配置不匹配，请构建索引并保存新配置。')
     try:
-        path = Path(index['vector_path'])
+        path = resolve_runtime_path(index['vector_path'], kind='knowledge')
         stat = path.stat()
         return _load_matrix(str(path), index['vector_sha256'], identity['row_count'],
                             stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
@@ -213,7 +214,7 @@ def _build(folder, identity, retriever):
             sha = _sha256_file(staged)
             final = folder / f'{sha}.npy'
             os.replace(staged, final)
-            index = {**identity, 'vector_path': str(final.resolve()), 'vector_sha256': sha}
+            index = {**identity, 'vector_path': to_portable_path(final, kind='knowledge'), 'vector_sha256': sha}
             load_index(retriever, index)
             _write_json(folder / 'manifest.json', index)
         finally:

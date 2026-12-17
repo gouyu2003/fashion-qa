@@ -23,6 +23,7 @@ from src.knowledge.corpus import (
     corpus_retriever, validate_batch, validate_filename, IMAGE_TYPES,
 )
 from src.knowledge.profile import build_deterministic_profile
+from src.paths import resolve_runtime_path, to_portable_path
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2] / "data" / "knowledge"
 _cache_loaded = ContextVar('knowledge_cache_loaded', default=False)
@@ -307,7 +308,8 @@ class KnowledgeStore:
             raise ImportFailure("version_not_ready", "知识源版本不存在或尚未就绪。")
         folder = self.root / source_id / str(selected)
         snapshot = {"source_id": source_id, "name": detail["name"], "version": selected,
-                    "resolved_path": str(folder / "corpus.json"), "index_path": str(folder / "index.json"),
+                    "resolved_path": to_portable_path(folder / "corpus.json", kind="knowledge"),
+                    "index_path": to_portable_path(folder / "index.json", kind="knowledge"),
                     "sha256": entry["corpus_sha256"], **{k: v for k, v in entry.items()
                     if k not in {"status", "created_at", "error", "version"}}}
         verify_snapshot(snapshot)
@@ -329,7 +331,7 @@ class KnowledgeStore:
 
     def chunks(self, system_id: str, source_id: str, version: int, limit: int, offset: int) -> dict[str, Any]:
         snapshot = self.resolve(system_id, source_id, version)
-        items = load_corpus(Path(snapshot["resolved_path"]))["chunks"]
+        items = load_corpus(resolve_runtime_path(snapshot["resolved_path"], kind="knowledge"))["chunks"]
         return {"items": items[offset:offset + limit], "total": len(items), "limit": limit, "offset": offset}
 
     def image_asset(self, system_id: str, source_id: str, version: int, filename: str,
@@ -367,10 +369,10 @@ class KnowledgeStore:
 
 def verify_snapshot(source: dict[str, Any]) -> None:
     try:
-        corpus_path = Path(source["resolved_path"])
+        corpus_path = resolve_runtime_path(source["resolved_path"], kind="knowledge")
         if digest(corpus_path.read_bytes()) != source["sha256"]:
             raise ValueError("corpus hash")
-        index_path = Path(source["index_path"])
+        index_path = resolve_runtime_path(source["index_path"], kind="knowledge")
         if digest(index_path.read_bytes()) != source["index_sha256"]:
             raise ValueError("index hash")
         for doc in source["files"]:
@@ -386,7 +388,9 @@ def retriever_from_corpus_snapshot(source: dict[str, Any]):
     try:
         with observe('knowledge_load', source_id=source['source_id']):
             verify_snapshot(source)
-            result = _cached_retriever(source["resolved_path"], source["index_path"], source["sha256"],
+            corpus_path = str(resolve_runtime_path(source["resolved_path"], kind="knowledge"))
+            index_path = str(resolve_runtime_path(source["index_path"], kind="knowledge"))
+            result = _cached_retriever(corpus_path, index_path, source["sha256"],
                                        source["index_sha256"], source["source_id"], source["version"])
             observer = current_observer.get()
             if observer:

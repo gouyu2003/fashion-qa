@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from datetime import datetime
 import os
+from pathlib import Path
 from uuid import uuid4
 from threading import Thread
 from typing import Callable
@@ -14,6 +15,8 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.schemas import (
     AgentInfo,
@@ -527,3 +530,38 @@ def export_runs_jsonl(
         media_type="application/x-ndjson; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="runs.jsonl"'},
     )
+
+
+class SPAStaticFiles(StaticFiles):
+    """托管已构建的前端静态资源，并将非 API/非资源路径回退到 index.html。"""
+
+    async def get_response(self, path: str, scope):
+        normalized = path.replace("\\", "/").lstrip("/")
+        if normalized == "api" or normalized.startswith("api/") or normalized in ("docs", "redoc", "openapi.json"):
+            raise StarletteHTTPException(status_code=404)
+        try:
+            response = await super().get_response(path, scope)
+            if normalized in ("", ".", "index.html") or response.headers.get("content-type", "").startswith("text/html"):
+                response.headers.setdefault("Cache-Control", "no-cache")
+            return response
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404 or normalized.startswith("assets/"):
+                raise
+            response = await super().get_response("index.html", scope)
+            response.headers["Cache-Control"] = "no-cache"
+            return response
+
+
+def mount_frontend(target_app: FastAPI, dist_dir: Path | None = None) -> bool:
+    """当存在前端构建产物且未禁用时，挂载单容器静态资源与 SPA 回退。"""
+
+    if os.getenv("MAQA_SERVE_FRONTEND", "auto") == "0":
+        return False
+    resolved = Path(dist_dir or os.getenv("MAQA_FRONTEND_DIST_DIR") or Path(__file__).resolve().parents[1] / "frontend" / "dist")
+    if not (resolved / "index.html").is_file():
+        return False
+    target_app.mount("/", SPAStaticFiles(directory=resolved, html=True), name="frontend")
+    return True
+
+
+mount_frontend(app)

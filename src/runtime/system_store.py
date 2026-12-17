@@ -12,6 +12,7 @@ import sqlite3
 from uuid import uuid4
 
 from src.llm import pin_generation_model_id
+from src.paths import normalize_snapshot_paths
 from src.runtime.system import DEFAULT_CATALOG_PATH, pin_source_embedding, resolve_system, retriever_from_snapshot
 from src.runtime.specs import WorkflowSpec
 from src.runtime.instances import (validate_instances, legacy_instances, compile_workflow,
@@ -141,6 +142,7 @@ class SystemStore:
         base.pop('system_ref', None)
         base['system_id'] = system_id
         base['system_version'] = 'draft'
+        normalize_snapshot_paths(base)
         base['config_sha256'] = fingerprint(base)
         return {'name': name, 'description': fields.get('description', '').strip(),
                 'workflow_id': workflow_id, 'source_id': source_id, 'source_version': source_version, 'snapshot': base}
@@ -212,6 +214,7 @@ class SystemStore:
             unique = {(s['source_id'], s.get('version')) for s in sources.values()}
             if len(unique) == 1:
                 snapshot['source'] = deepcopy(next(iter(sources.values())))
+            normalize_snapshot_paths(snapshot)
             snapshot['config_sha256'] = fingerprint(snapshot)
             document = {'name': name, 'description': fields.get('description', '').strip(),
                 'workflow_id': workflow_id, 'source_id': None, 'source_version': None,
@@ -321,6 +324,7 @@ class SystemStore:
             number = db.execute('SELECT COALESCE(MAX(version), 0)+1 FROM releases WHERE system_id=?', (system_id,)).fetchone()[0]
             document.update(version=f'v{number}', draft_revision=expected_revision, created_at=datetime.now(timezone.utc).isoformat())
             document['snapshot']['system_version'] = document['version']
+            normalize_snapshot_paths(document['snapshot'])
             document['snapshot']['config_sha256'] = fingerprint(document['snapshot'])
             pin_snapshot_generation_models(document['snapshot'])
             db.execute('INSERT INTO releases VALUES (?, ?, ?, ?, ?)',

@@ -15,6 +15,7 @@ from src.knowledge.hotpotqa_context import load_context
 from src.knowledge.corpus import load_corpus, corpus_retriever
 from src.knowledge.store import KnowledgeStore, embedding_root, retriever_from_corpus_snapshot
 from src.knowledge.embedding import EmbeddingError, VectorRetriever, find_index, load_index
+from src.paths import resolve_runtime_path, to_portable_path
 from src.runtime.specs import AgentSpec, KnowledgeSourceSpec, WorkflowSpec
 from src.agents.retriever import configured_top_k
 
@@ -78,7 +79,10 @@ class ResolvedSystem:
             "workflow_spec": self.workflow.model_dump(by_alias=True),
             "source": {
                 **self.source.model_dump(),
-                "resolved_path": str(self.source_path),
+                "resolved_path": to_portable_path(
+                    self.source_path,
+                    kind="knowledge" if self.source.source_type == "document_corpus" else None,
+                ),
                 "sha256": self.source_digest,
                 **(self.source_metadata or {}),
             },
@@ -161,7 +165,7 @@ def resolve_system(
             raise ValueError(f"知识源读取期间发生变化: {source_id}")
     else:
         source_metadata = KnowledgeStore().resolve(catalog["system_id"], source_id, source_version)
-        source_path = Path(source_metadata["resolved_path"])
+        source_path = resolve_runtime_path(source_metadata["resolved_path"], kind="knowledge")
         source = KnowledgeSourceSpec(source_id=source_id, source_type="document_corpus",
                                     path=f"{source_id}/{source_metadata['version']}/corpus.json",
                                     name=source_metadata["name"])
@@ -228,7 +232,7 @@ def lexical_retriever(source: dict[str, Any]) -> BM25Retriever:
     factory = RETRIEVER_FACTORIES.get(source["source_type"])
     if factory is None:
         raise ValueError(f"未知 source_type: {source['source_type']}")
-    path = Path(source["resolved_path"])
+    path = resolve_runtime_path(source["resolved_path"])
     if _sha256(path) != source["sha256"]:
         raise ValueError(f"知识源内容在运行开始前发生变化: {source['source_id']}")
     return factory(SOURCE_LOADERS[source["source_type"]](path), source["source_id"])

@@ -28,6 +28,7 @@ class AuthError(Exception):
 class AuthSettings:
     enterprise: bool
     origins: frozenset[str]
+    allow_private_clients: bool = False
 
     @classmethod
     def from_environment(cls):
@@ -36,20 +37,40 @@ class AuthSettings:
             ports = (int(os.getenv('MAQA_DEV_WEB_PORT', '5273')), int(os.getenv('MAQA_DEV_API_PORT', '8100')))
             if any(not 1 <= port <= 65535 for port in ports):
                 raise RuntimeError('本机开发端口必须在 1–65535 之间。')
-            return cls(False, frozenset(f'http://{host}:{port}' for host in ('localhost', '127.0.0.1') for port in ports))
+            allow_private = os.getenv('MAQA_LOCAL_ALLOW_CONTAINER_ACCESS', '0') == '1'
+            return cls(
+                False,
+                frozenset(f'http://{host}:{port}' for host in ('localhost', '127.0.0.1') for port in ports),
+                allow_private,
+            )
         if mode != 'enterprise':
             raise RuntimeError('MAQA_AUTH_MODE 必须是 local-demo 或 enterprise。')
         origin = urlsplit(os.getenv('MAQA_AUTH_ORIGIN', ''))
         if origin.scheme != 'https' or not origin.hostname or origin.username or origin.password or origin.path not in ('', '/') or origin.query or origin.fragment:
             raise RuntimeError('企业模式需要设置 HTTPS 的 MAQA_AUTH_ORIGIN。')
-        return cls(True, frozenset({f'{origin.scheme}://{origin.netloc}'}))
+        return cls(True, frozenset({f'{origin.scheme}://{origin.netloc}'}), False)
 
 
 def is_loopback(host):
     try:
-        return ipaddress.ip_address(host).is_loopback
+        ip = ipaddress.ip_address(host)
+        ip = getattr(ip, 'ipv4_mapped', None) or ip
+        return ip.is_loopback
     except ValueError:
         return False
+
+
+def is_allowed_local_client(host, *, allow_private=False):
+    try:
+        ip = ipaddress.ip_address(host)
+        ip = getattr(ip, 'ipv4_mapped', None) or ip
+    except ValueError:
+        return False
+    if ip.is_loopback:
+        return True
+    if not allow_private:
+        return False
+    return (ip.is_private or ip.is_link_local) and not ip.is_multicast and not ip.is_unspecified
 
 
 def password_hash(password, salt):

@@ -1,0 +1,29 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: fashion-qa:latest
+    ports:
+      - "${MAQA_BIND_HOST:-127.0.0.1}:${MAQA_PORT:-8100}:8100"
+    env_file:
+      - .env
+    environment:
+      MAQA_AUTH_MODE: ${MAQA_AUTH_MODE:-local-demo}
+      MAQA_LOCAL_ALLOW_CONTAINER_ACCESS: ${MAQA_LOCAL_ALLOW_CONTAINER_ACCESS:-0}
+      MAQA_DEV_API_PORT: ${MAQA_PORT:-8100}
+      SEARXNG_BASE_URL: ${SEARXNG_BASE_URL:-http://host.docker.internal:8080}
+    volumes:
+      - ./data:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  searxng:
+    profiles: ["search"]
+    image: searxng/searxng:latest
+    ports:
+      - "127.0.0.1:${SEARXNG_PORT:-8080}:8080"
+    volumes:
+      - ${SEARXNG_CONFIG_DIR:-./docker/searxng}:/etc/searxng
+    restart: unless-stopped
