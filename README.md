@@ -65,11 +65,11 @@ data/runtime/runs.sqlite3    data/systems/ · data/protocols/ · data/evaluation
 
 ## 环境要求
 
-- Python 3.12
+- Python 3.12（仅本机源码运行或开发时需要；使用 Docker 单容器启动时无需本机配 Python/Node 环境）
 - Node.js 22
 - npm 10+
 - 可访问的 OpenAI 兼容模型接口及其 API Key；项目示例使用阿里云百炼托管的 DeepSeek
-- （可选）Docker Desktop：仅在启用本机零成本 SearXNG 联网搜索服务时需要
+- （可选）Docker Desktop：用于 Docker 单容器一键部署整个平台，或启用本机零成本 SearXNG 联网搜索服务
 
 项目不会提交 `.env`。先复制 `.env.example`，再在本机填写真实配置。
 
@@ -109,7 +109,7 @@ Copy-Item .env.example .env
 | 变量 | 用途 |
 | --- | --- |
 | `MAQA_WEB_SEARCH_PROVIDER` | 引擎选择：`searxng` / `bocha` / `tavily` / `serper` / `disabled`；默认 `searxng` |
-| `SEARXNG_BASE_URL` | 本机 SearXNG 地址，默认 `http://127.0.0.1:8080`（通过本地回环并显式绕过代理） |
+| `SEARXNG_BASE_URL` | SearXNG 地址；本机直连默认 `http://127.0.0.1:8080`，Docker 容器连宿主机 SearXNG 用 `http://host.docker.internal:8080`，使用 Compose `search` profile 用 `http://searxng:8080` |
 | `BOCHA_API_KEY` | 选填；使用博查搜索时填写 |
 | `TAVILY_API_KEY` | 选填；使用 Tavily 搜索时填写 |
 | `SERPER_API_KEY` | 选填；使用 Serper Google 搜索时填写 |
@@ -192,6 +192,8 @@ npm install
 
 ## 启动与使用
 
+### 方式一：本机源码开发启动（双终端）
+
 使用两个 PowerShell 终端。
 
 终端一，在项目根目录启动后端：
@@ -208,7 +210,49 @@ Set-Location frontend
 npm run dev
 ```
 
-浏览器打开 <http://127.0.0.1:5273> 或 <http://localhost:5273>。本机模式首次启动会初始化管理员 `admin / admin123` 和企划成员 `user / user123`。旧版仍使用默认密码的 `demo` 账号在升级后会沿用原 ID 改为 `user`，需要重新登录。两个地址的登录 Cookie 分别保存，请在同一地址完成一次登录和操作。
+浏览器打开 <http://127.0.0.1:5273> 或 <http://localhost:5273>。
+
+### 方式二：Docker 单容器启动（完整平台）
+
+无需在本机安装 Python / Node.js 依赖，镜像会自动多阶段编译前端并由后端托管静态资源与 SPA 回退，同时持久化挂载 `./data`。
+
+1. 确保 `.env` 中已填写模型 Key，并在本机 `local-demo` 验证时加上容器访问开关（`enterprise` 模式会自动忽略该开关）：
+
+```dotenv
+MAQA_AUTH_MODE=local-demo
+MAQA_LOCAL_ALLOW_CONTAINER_ACCESS=1
+# 如需连宿主机已运行的 SearXNG：SEARXNG_BASE_URL=http://host.docker.internal:8080
+# 如需用 Compose search profile 一并拉起内置 SearXNG：SEARXNG_BASE_URL=http://searxng:8080
+```
+
+2. 构建并启动容器：
+
+```powershell
+# 仅启动平台容器
+docker compose up -d --build
+
+# 或一并启动平台 + 内置 SearXNG（配置位于 docker/searxng/settings.yml；若 8080 已被旧容器占用请先停止旧容器）
+docker compose --profile search up -d --build
+```
+
+3. 查看状态并在浏览器打开 <http://localhost:8100>（健康检查接口：<http://127.0.0.1:8100/api/v1/health>）：
+
+```powershell
+docker compose ps
+docker compose logs -f app
+```
+
+4. 停止容器（数据保存在 `./data`，换电脑迁移时先停止容器再复制 `./data` 和 `.env`）：
+
+```powershell
+docker compose down
+```
+
+完整的跨电脑数据迁移与企业外层 HTTPS Nginx 反代配置模板见 [Docker 部署与迁移指南](docs/docker-deployment.md)。
+
+### 账号与页面说明
+
+本机模式首次启动会初始化管理员 `admin / admin123` 和企划成员 `user / user123`。旧版仍使用默认密码的 `demo` 账号在升级后会沿用原 ID 改为 `user`，需要重新登录。两个地址的登录 Cookie 分别保存，请在同一地址完成一次登录和操作。
 
 如需另开一套本机开发服务，在两个启动终端中分别配置相同的 `MAQA_DEV_WEB_PORT` 和 `MAQA_DEV_API_PORT`，并把 Uvicorn 的 `--port` 改为后者。
 
